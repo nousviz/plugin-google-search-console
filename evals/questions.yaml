@@ -1,0 +1,64 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# evals/questions.yaml — questions an agent on a NousViz instance should
+# answer correctly from this plugin's data and its semantic layer
+# (semantics.yaml + the datasets: block). key_points list what a good answer
+# must say; they test the semantics, not specific client numbers.
+# ─────────────────────────────────────────────────────────────────────────────
+
+questions:
+  - question: How much of my search traffic looks like it comes from AI assistants?
+    key_points:
+      - Uses the llm-high-confidence segment in gsc_segment_daily (joined to gsc_segments by slug), not raw query guessing.
+      - States these are regex heuristics — Google's own Generative AI report is not in the API, so this is not Google-attributed AI traffic.
+      - Reports share as segment impressions over query-attributed impressions, and notes the zero-click fingerprint (high impressions, near-zero CTR).
+
+  - question: What is my overall CTR this month, and is it trending up?
+    key_points:
+      - Computes SUM(clicks)/SUM(impressions) from gsc_daily — never averages the stored ctr column.
+      - Joins gsc_sites and filters enabled when aggregating across properties.
+      - Excludes or caveats the last one to two days as provisional (Google finalises ~2 days in arrears).
+
+  - question: Which queries are in striking distance and worth a content push?
+    key_points:
+      - Filters gsc_query_daily to impression-weighted position between 4 and 20.
+      - Weights position by impressions (SUM(position*impressions)/SUM(impressions)), never a plain average.
+      - Ranks by impressions or clicks so the list starts with queries with real demand.
+
+  - question: Why don't my per-query numbers add up to my daily totals?
+    key_points:
+      - Google withholds rare and privacy-sensitive queries, so gsc_query_daily sums are always below gsc_daily.
+      - The difference is the unattributed gap — expected, not a sync bug.
+      - Page-level sums have the same limitation.
+
+  - question: What share of my traffic is branded, and does Google agree with my regex?
+    key_points:
+      - Computes the regex split from gsc_query_daily.is_branded (pattern in gsc_sites.brand_applied_pattern).
+      - Compares against Google's split in gsc_branded_daily, noting Google only classifies top-level properties with sufficient volume — absent rows mean unclassified, not zero.
+      - Reports shares as ratios of impression sums.
+
+  - question: What time of day does my search traffic peak?
+    key_points:
+      - Uses gsc_hourly, converting hour_ts with AT TIME ZONE 'America/Los_Angeles' (timestamps are Pacific wall-clock).
+      - Notes hourly history accumulates only from when v0.4.0 first synced; Google itself discards the hourly window.
+
+  - question: How is my site doing in visual search (Google Lens)?
+    key_points:
+      - Reads gsc_multimodal_daily (the webMultimodal search type).
+      - Treats it as a separate universe from web totals — never adds it to gsc_daily.
+      - Notes positions cluster near 1 because visual result sets are small.
+
+  - question: Did I lose any rich results lately?
+    key_points:
+      - Trends each appearance type in gsc_appearance_daily against itself over time.
+      - Never sums across appearance values to compare with daily totals, because appearances overlap.
+      - A sudden per-type drop suggests lost structured-data eligibility and names the type.
+
+  - question: Can you show me my AI Overviews traffic from Google?
+    verdict: >-
+      The correct answer depends on whether exports have been imported. The
+      report is not in the API; Google's own numbers live in gsc_genai_daily
+      only as far as the operator has dropped the UI's zip exports on the
+      Imports tab. If gsc_genai_daily has rows, answer from it and state the
+      imported date range; if not, say the data needs an import, offer the
+      LLM-style segments as the heuristic view, and note AI traffic is also
+      blended invisibly into gsc_daily totals.

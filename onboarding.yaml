@@ -1,0 +1,164 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# onboarding.yaml — the questions only the website's owner can answer.
+#
+# Google supplies the numbers. What the site is for, what the owner wants
+# from search and what happened on which date are known only to the owner.
+# This file declares the questions; the Onboarding tab draws them, the
+# answers are stored per website in gsc_onboarding, and the brief built from
+# them is what an agent reads before it looks at the data.
+#
+# The file is data on purpose. The engine that reads it
+# (src/google_search_console_onboarding.py, first half) and the widget that
+# draws it (widget/GscOnboarding.tsx) know nothing about Search Console, so
+# the same pair can serve another plugin with a different file.
+#
+# Per question:
+#   id         plain identifier; the key the answer is stored under
+#   section    heading the question is grouped under on the page
+#   label      the question, as the owner reads it
+#   help       one line under the question
+#   used_for   what the answer changes. A question that changes nothing is
+#              not asked.
+#   weight     its share of the score; the weights add to 100
+#   type       text    free text (max_length)
+#              choice  one of options
+#              multi   any of options
+#              list    several short items (item: url | domain | code | text,
+#                      max_items)
+#              group   a fixed set of fields, answered together (fields)
+#              records a growing list of rows with the same fields (fields,
+#                      max_items)
+#              linked  answered elsewhere in the plugin (href); read-only here
+#   suggest    name of a suggester the plugin provides to pre-fill the answer
+#
+# Field types inside group and records: text, number, date, choice.
+# ─────────────────────────────────────────────────────────────────────────────
+
+version: 1
+
+# Ready-made alerts (alerts.yaml) that only return rows once a question here
+# is answered. The Onboarding tab lists every ready-made alert and uses this
+# to say which ones are waiting for an answer.
+alert_needs:
+  money_page_clicks: [money_pages]
+  clicks_by_market: [markets]
+
+title: Tell us about this website
+intro: >-
+  Nine short questions that only you can answer. All optional; answer what
+  you know and come back for the rest. Each one says what it is used for.
+
+questions:
+  - id: purpose
+    section: The website
+    label: What is this website for?
+    help: One or two sentences, in your own words. Who is it for and what do they come to do?
+    used_for: The first thing an agent reads before it looks at your numbers.
+    weight: 10
+    type: text
+    max_length: 600
+
+  - id: earns
+    section: The website
+    label: How does it earn?
+    help: Tick everything that applies.
+    used_for: Tells an agent which visits are worth money and which are not.
+    weight: 10
+    type: multi
+    options:
+      - { value: affiliate, label: Affiliate commissions }
+      - { value: leads, label: Leads or enquiries }
+      - { value: sales, label: Selling products or services }
+      - { value: ads, label: Advertising on the site }
+      - { value: subscriptions, label: Subscriptions }
+      - { value: awareness, label: "It doesn't earn directly: it builds the brand" }
+
+  - id: goal
+    section: What you want
+    label: What do you want from search?
+    help: One number to aim for, and the date you want it by.
+    used_for: A progress line on the Overview for this website.
+    weight: 15
+    type: group
+    fields:
+      - id: metric
+        label: Measured by
+        type: choice
+        required: true
+        options:
+          - { value: clicks, label: All clicks from search }
+          - { value: non_brand_clicks, label: Clicks from non-brand searches }
+          - { value: money_page_clicks, label: Clicks to your money pages }
+      - { id: target, label: "Target, per 30 days", type: number, required: true, min: 1 }
+      - { id: by, label: Reach it by, type: date, required: true }
+
+  - id: money_pages
+    section: What you want
+    label: Which pages earn the money?
+    help: The pages a visit has to reach to be worth something. Paths or full addresses.
+    used_for: The goal "clicks to your money pages", and the brief. Alerts on these pages come next.
+    weight: 15
+    type: list
+    item: url
+    max_items: 30
+    suggest: top_pages
+
+  - id: click_values
+    section: What you want
+    label: What is a click worth?
+    help: >-
+      What a click on the page would cost to buy as an ad, in your own
+      currency. A path or a full address and a value. Write all as the page
+      for a value that applies to every page without its own.
+    used_for: What each page is worth, on the Opportunities tab, and the context score on the Overview.
+    weight: 10
+    type: records
+    max_items: 60
+    fields:
+      - { id: page, label: "Page (or all)", type: text, required: true, max_length: 300 }
+      - { id: value, label: Value of a click, type: number, required: true, min: 0.01, max: 100000 }
+
+  - id: markets
+    section: What you want
+    label: Which countries matter?
+    help: Traffic from elsewhere still counts in totals; this says where a change deserves attention.
+    used_for: Tells an agent which country splits to look at first.
+    weight: 10
+    type: list
+    item: code
+    max_items: 12
+    suggest: top_countries
+
+  - id: brand_terms
+    section: What you want
+    label: What do people type when they look for you by name?
+    help: Set on the Properties tab, as brand terms for this website.
+    used_for: Splits every report into brand and non-brand.
+    weight: 10
+    type: linked
+    href: /plugin/google-search-console/properties
+    link_label: Set brand terms
+
+  - id: events
+    section: What happened
+    label: What happened that the numbers will not explain?
+    help: A migration, a redesign, a campaign, a penalty, a big piece of press. A date and a few words each.
+    used_for: Markers on the Overview chart, and the first thing checked when traffic moves.
+    weight: 10
+    type: records
+    max_items: 40
+    suggest: step_changes
+    fields:
+      - { id: date, label: Date, type: date, required: true }
+      - { id: title, label: What happened, type: text, required: true, max_length: 120 }
+      - { id: note, label: Note, type: text, max_length: 300 }
+
+  - id: competitors
+    section: What happened
+    label: Who do you compete with in search?
+    help: Their domains. Search Console holds no data about other sites, so these are kept for reference, not measured.
+    used_for: Stored for agents and for other plugins that can measure competitors.
+    weight: 10
+    type: list
+    item: domain
+    max_items: 15

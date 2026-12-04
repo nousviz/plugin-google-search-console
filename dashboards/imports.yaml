@@ -1,0 +1,115 @@
+# dashboards/imports.yaml — the drag-and-drop importer + what it has imported.
+#
+# The custom widget does the one interactive job (upload + property pick);
+# everything below it is declarative SQL over the imported tables, so the data
+# renders even before the operator has trusted the plugin's frontend bundles.
+
+title: Imports
+db_engine: postgres
+refresh_seconds: 120
+
+panels:
+  - id: gsc_import_box
+    type: custom
+    component: GscImports
+    config:
+      endpoint: "/api/plugins/google-search-console/import"
+      overview_endpoint: "/api/plugins/google-search-console/imports"
+
+  # ── Page indexing (imported Coverage report) ───────────────────────────────
+
+  - id: coverage_indexed_trend
+    type: line_chart
+    label: Indexed pages (imported Page indexing report)
+    query: >
+      SELECT to_char(c.date, 'YYYY-MM-DD') AS date,
+             SUM(c.indexed)::bigint AS indexed
+      FROM gsc_coverage_daily c
+      JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled
+      WHERE c.indexed IS NOT NULL
+      GROUP BY c.date
+      ORDER BY c.date
+    x_key: date
+    y_key: indexed
+    x_label: Date
+    y_label: Indexed pages
+    fallback_empty: true
+
+  - id: coverage_not_indexed_trend
+    type: line_chart
+    label: Not-indexed pages (imported Page indexing report)
+    query: >
+      SELECT to_char(c.date, 'YYYY-MM-DD') AS date,
+             SUM(c.not_indexed)::bigint AS not_indexed
+      FROM gsc_coverage_daily c
+      JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled
+      WHERE c.not_indexed IS NOT NULL
+      GROUP BY c.date
+      ORDER BY c.date
+    x_key: date
+    y_key: not_indexed
+    x_label: Date
+    y_label: Not-indexed pages
+    fallback_empty: true
+
+  # ── Crawl stats (imported) ─────────────────────────────────────────────────
+
+  - id: crawl_trend
+    type: line_chart
+    label: Googlebot crawl requests per day (imported Crawl stats)
+    query: >
+      SELECT to_char(c.date, 'YYYY-MM-DD') AS date,
+             SUM(c.requests)::bigint AS requests
+      FROM gsc_crawl_daily c
+      JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled
+      GROUP BY c.date
+      ORDER BY c.date
+    x_key: date
+    y_key: requests
+    x_label: Date
+    y_label: Crawl requests
+    fallback_empty: true
+
+  - id: crawl_response_trend
+    type: line_chart
+    label: Googlebot average response time (ms)
+    query: >
+      SELECT to_char(c.date, 'YYYY-MM-DD') AS date,
+             ROUND(AVG(c.avg_response_ms))::int AS response_ms
+      FROM gsc_crawl_daily c
+      JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled
+      GROUP BY c.date
+      ORDER BY c.date
+    x_key: date
+    y_key: response_ms
+    x_label: Date
+    y_label: Avg response (ms)
+    fallback_empty: true
+
+  # ── Latest links (imported) ────────────────────────────────────────────────
+
+  - id: links_count
+    type: stat
+    label: External linking pages stored
+    query: >
+      SELECT COUNT(*)::bigint AS value
+      FROM gsc_links_latest l
+      JOIN gsc_sites s ON s.site_url = l.site_url AND s.enabled
+    fallback_empty: true
+
+  - id: links_fresh
+    type: table
+    label: Freshest external links (imported Latest links)
+    query: >
+      SELECT l.linking_page,
+             to_char(l.last_crawled, 'YYYY-MM-DD') AS last_crawled,
+             l.site_url AS property
+      FROM gsc_links_latest l
+      JOIN gsc_sites s ON s.site_url = l.site_url AND s.enabled
+      ORDER BY l.last_crawled DESC NULLS LAST
+      LIMIT 25
+    columns:
+      - { key: linking_page, label: Linking page }
+      - { key: last_crawled, label: Last crawled }
+      - { key: property,     label: Property }
+    fallback_empty: true

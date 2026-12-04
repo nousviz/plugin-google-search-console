@@ -1,0 +1,21 @@
+# dashboards/opportunities.yaml — where the next clicks are (v0.8.0).
+#
+# One custom widget: the lists depend on each other (the site's own click
+# rate per position is the yardstick for two of them) and two filters work on
+# rows already loaded, neither of which declarative panels can do.
+#
+# Before the operator trusts the plugin's widgets this tab shows a
+# placeholder. The Overview's striking-distance table is the declarative
+# fallback for the "close to the top" list.
+
+title: Search Console Opportunities
+db_engine: postgres
+refresh_seconds: 600
+
+panels:
+  - id: gsc_opportunities
+    type: custom
+    component: GscOpportunities
+    config:
+      endpoint: "/api/plugins/google-search-console/opportunities"
+      sites_endpoint: "/api/plugins/google-search-console/explore/filters"

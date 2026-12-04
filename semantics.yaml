@@ -1,0 +1,463 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# semantics.yaml — what this plugin's data MEANS.
+#
+# The single source of meaning for google-search-console. The `datasets:`
+# block in plugin.yaml carries the table-level story onto the catalog; this
+# file goes deeper: every column, every metric formula, and the context an
+# agent needs to answer questions without guessing.
+#
+# Scored by the authoring kit's scripts/semantic-score.py (D17 rubric).
+# No client data in this file — examples are made up.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Shared columns ───────────────────────────────────────────────────────────
+# These appear in most tables with exactly the same meaning. Described once.
+
+columns:
+  site_url: >-
+    The Search Console property this row belongs to, exactly as Google names
+    it: either "sc-domain:example.com" (a domain property covering every
+    subdomain and protocol) or a URL-prefix property like
+    "https://example.com/". Joins to gsc_sites.site_url. Filter on
+    gsc_sites.enabled when aggregating across properties.
+  date: >-
+    The day the searches happened (Google's reporting date, effectively
+    Pacific time), not the day the row was synced. Search Console finalises a
+    day about two days in arrears, so the most recent one or two dates may be
+    absent or still rising.
+  clicks: >-
+    Clicks from Google Search results to the property on this row's grain.
+    Reported by Google, not calculated. Additive: safe to SUM across days,
+    properties, and dimension values within one table.
+  impressions: >-
+    Times a result from the property appeared in a searcher's viewport-able
+    results on this row's grain. Reported by Google. Additive like clicks.
+    A row with impressions but zero clicks is normal — at scale it is the
+    fingerprint of being read (by a person scanning or an AI answering)
+    without being visited.
+  ctr: >-
+    Click-through rate for this row only: clicks / impressions, stored as a
+    fraction (0.0123 = 1.23%). NEVER average this column across rows — always
+    recompute SUM(clicks)::numeric / NULLIF(SUM(impressions), 0) over the rows
+    you aggregate (ratio of sums, not average of ratios).
+  position: >-
+    Google's average position of the property's topmost result for this row,
+    1 = first result. Lower is better. NEVER plain-average across rows —
+    weight by impressions: SUM(position * impressions) / SUM(impressions).
+    Position is an average even within a single row, so treat small changes
+    (< 0.5) as noise.
+  synced_at: >-
+    When this plugin last wrote the row (UTC). Operational metadata only —
+    never use it for traffic analysis; use date / hour_ts.
+  imported_at: >-
+    When the Imports tab last wrote the row (UTC). Operational metadata only;
+    the data's own dates live in date / last_crawled / snapshot_date.
+
+# ── Tables ───────────────────────────────────────────────────────────────────
+
+tables:
+  gsc_sites:
+    columns:
+      id: Internal numeric id for the property row (BIGSERIAL primary key).
+      site_type: >-
+        "domain" for sc-domain: properties (whole domain, all subdomains and
+        protocols) or "url_prefix" for URL-prefix properties. Some API
+        features (Google's branded classification) only cover domain
+        properties with sufficient volume.
+      permission_level: >-
+        The access level Google reports for the connected service account on
+        this property: siteOwner, siteFullUser or siteRestrictedUser.
+        Restricted is enough for everything this plugin does.
+      enabled: >-
+        Operator switch on the Properties tab. Only enabled properties are
+        synced and shown on dashboards; disabling keeps already-stored rows
+        but stops new ones.
+      first_seen_at: When property discovery first saw this property (UTC).
+      last_discovered_at: >-
+        When property discovery last confirmed the property still exists on
+        the Google side (UTC).
+      last_synced_at: When the last sync attempt for this property finished (UTC).
+      last_sync_status: >-
+        Outcome of the last sync attempt: success, error, skipped or
+        cancelled. "skipped" usually means the property was already current.
+      last_sync_error: >-
+        Human-readable error from the last failed sync, empty on success.
+      rows_last_sync: Number of rows the last sync wrote for this property.
+      brand_pattern: >-
+        Operator-supplied case-insensitive POSIX regex (Postgres ~* dialect)
+        that marks a query as branded for this property. NULL means the
+        default pattern derived from the domain name is used.
+      brand_applied_pattern: >-
+        The pattern actually applied during the last brand classification —
+        the operator pattern if set, otherwise the derived default. What
+        gsc_query_daily.is_branded was computed with.
+
+  gsc_daily:
+    columns: {}   # all columns shared; whole-property daily totals
+
+  gsc_query_daily:
+    columns:
+      query: >-
+        The search query exactly as Google reports it, lowercase. Google
+        withholds rare and privacy-sensitive queries, so SUM(clicks) over
+        queries is LESS than gsc_daily.clicks for the same day — the gap is
+        "unattributed", not an error.
+      query_hash: >-
+        md5(query), fixed-width key used in the primary key so long queries
+        don't bloat the index. Never shown to users.
+      is_branded: >-
+        True when the query matched the property's brand pattern
+        (gsc_sites.brand_applied_pattern) at classification time. This is the
+        plugin's regex-based split; Google's own split lives in
+        gsc_branded_daily and the two legitimately disagree.
+
+  gsc_page_daily:
+    columns:
+      page: The landing-page URL exactly as Google reports it (canonicalised by Google).
+      page_hash: md5(page), fixed-width primary-key component. Never shown to users.
+
+  gsc_dim_daily:
+    columns:
+      device: "Searcher's device class: DESKTOP, MOBILE or TABLET."
+      country: >-
+        Searcher's country as lowercase ISO-3166-1 alpha-3 ("usa", "can",
+        "gbr"). Rows are one per device × country combination, so SUM across
+        the whole table before comparing to gsc_daily.
+
+  gsc_sync_state:
+    columns:
+      key: >-
+        State key, one per property per concern — e.g. a per-property sync
+        watermark. Internal to the sync.
+      value: JSONB state blob for the key (watermarks, cursors). Internal.
+      updated_at: When the state row last changed (UTC).
+
+  gsc_hourly:
+    columns:
+      hour_ts: >-
+        Start of the hour as Google reports it: a Pacific-time wall-clock
+        timestamp with offset, stored as TIMESTAMPTZ. For hour-of-day
+        analysis convert explicitly: hour_ts AT TIME ZONE
+        'America/Los_Angeles'. Google only serves a few rolling days of
+        hourly data; this table accumulates it permanently, so history begins
+        when the plugin first synced with v0.4.0+.
+
+  gsc_appearance_daily:
+    columns:
+      appearance: >-
+        Search-appearance type from Google's controlled vocabulary —
+        REVIEW_SNIPPET, PRODUCT_SNIPPETS, TRANSLATED_RESULT, VIDEO, FORUMS, …
+        A result can carry several appearances, so appearance rows OVERLAP:
+        never sum different appearance values and compare the total to
+        gsc_daily.
+
+  gsc_multimodal_daily:
+    columns: {}   # all columns shared; visual-search (type=webMultimodal) daily totals
+
+  gsc_branded_daily:
+    columns:
+      classification: >-
+        Google's own label: BRANDED or NON_BRANDED (the API's
+        brandedClassification dimension, data from 2026-02-21). Google only
+        computes it for top-level properties with sufficient volume — a
+        property with no rows here is unclassified by Google, not
+        zero-traffic. Compare with the regex-based gsc_query_daily.is_branded
+        split; disagreement is expected and interesting.
+
+  gsc_segments:
+    columns:
+      id: Segment id (BIGSERIAL primary key), referenced by gsc_segment_daily.segment_id.
+      slug: >-
+        Stable machine name, unique — e.g. "llm-high-confidence". Built-in
+        segments keep their slugs across upgrades.
+      label: Human-readable name shown on dashboards ("LLM-style (high confidence)").
+      description: What the segment is trying to capture, shown as help text.
+      pattern: >-
+        Case-insensitive POSIX regex in Postgres ~* dialect (word boundary is
+        \y, not \b). Validated and executed only by Postgres — the engine
+        that runs it — never by Python or the browser.
+      built_in: >-
+        True for the six shipped presets. Built-ins can be edited or disabled
+        but not deleted (a deleted built-in would be re-seeded on the next
+        discovery).
+      enabled: Disabled segments are skipped by rollups and hidden from dashboards.
+      created_at: When the segment was created (UTC).
+      updated_at: When the segment was last edited (UTC).
+
+  gsc_segment_daily:
+    columns:
+      segment_id: >-
+        The segment this rollup row belongs to (gsc_segments.id, cascade on
+        delete).
+      queries: >-
+        Number of DISTINCT stored queries that matched the segment's pattern
+        for this property-day. Distinct-count, not additive across days
+        (the same query recurs daily) — MAX or AVG over a window, never SUM.
+
+  gsc_genai_daily:
+    columns: {}   # all columns shared; Google's imported Generative AI daily totals
+
+  gsc_genai_pages:
+    columns:
+      snapshot_date: >-
+        The day this top-pages snapshot was imported. The export aggregates
+        its whole date range into one Pages sheet, so the snapshot date is
+        the only time axis — compare snapshots, never sum across them.
+      page: The page URL as the Generative AI export reports it.
+
+  gsc_crawl_daily:
+    columns:
+      requests: Total Googlebot crawl requests that day (all bot types).
+      download_bytes: Total bytes Googlebot downloaded that day.
+      avg_response_ms: >-
+        Average server response time to Googlebot that day, in milliseconds —
+        already a daily mean; weight by requests when averaging further.
+
+  gsc_coverage_daily:
+    columns:
+      indexed: >-
+        Pages Google reports as indexed that day — a LEVEL, not a flow. NULL
+        means the export left the cell blank (early rows), not zero.
+      not_indexed: >-
+        Pages Google knows about but has not indexed that day. Same NULL
+        convention as indexed.
+
+  gsc_links_latest:
+    columns:
+      linking_page: The external URL that links to the property.
+      last_crawled: >-
+        When Google last crawled that linking page — the export's freshness
+        signal. Upserts keep the newest date seen across imports.
+
+  gsc_imports:
+    columns:
+      id: Import log id (BIGSERIAL primary key).
+      kind: "Report kind detected from the file's content: genai | crawl | coverage | links."
+      filename: The uploaded file's name (display only — never used for detection).
+      rows_imported: How many rows the import wrote or updated.
+      date_min: Earliest data date found in the file's rows, when the report carries dates.
+      date_max: Latest data date found in the file's rows.
+
+  gsc_changes:
+    columns:
+      id: Change id (BIGSERIAL primary key).
+      page: >-
+        The page that was changed, as the full address gsc_page_daily holds
+        for it. A change can only be logged for a page with stored data.
+      page_hash: >-
+        The same hash gsc_page_daily keys pages on. Join on site_url and
+        page_hash, not on the page text.
+      changed_on: >-
+        The day the change went live, as the operator entered it. The day
+        itself counts as "after". Not when the row was written.
+      kind: >-
+        What was changed: title (title and description), content, images,
+        links (internal links), schema (structured data) or other.
+      note: The operator's own words about the change. Free text, may be empty.
+      created_at: When the change was logged (UTC). Bookkeeping only.
+
+  gsc_query_page:
+    columns:
+      query: >-
+        The search, exactly as Google reports it, lowercase. Named searches
+        only; Google withholds the rest.
+      query_hash: md5(query). Part of the primary key. Never shown to users.
+      page: >-
+        The full address of the page Google showed for the search. A result
+        that links to a heading inside a page carries that heading after a #
+        (/guide#sizes), so one page can appear under several addresses: add
+        them together with split_part(page, '#', 1).
+      page_hash: >-
+        md5(page), of the address exactly as stored here, any # part
+        included. Part of the primary key. Never shown to users.
+      window_start: >-
+        First day the row's figures cover. The same on every row of a
+        website. Not a date to group or trend by.
+      window_end: >-
+        Last day the row's figures cover: the website's newest finished day
+        when the row was fetched. With window_start it is always a 90-day
+        span.
+
+  gsc_onboarding:
+    columns:
+      question_id: >-
+        Which onboarding question the row answers, as declared in
+        onboarding.yaml: purpose, earns, goal, money_pages, markets, events
+        or competitors. Brand terms are not stored here; they are
+        gsc_sites.brand_pattern.
+      value: >-
+        The answer as JSON, in the shape its question declares. purpose is a
+        string; earns, money_pages, markets and competitors are arrays of
+        strings; goal is an object with metric, target (per 30 days) and by
+        (a date); events is an array of objects with date, title and note. A
+        question with no row has not been answered: never read that as "no"
+        or as zero.
+      updated_at: When the answer was last saved (UTC).
+
+# ── Metrics ──────────────────────────────────────────────────────────────────
+
+metrics:
+  clicks:
+    label: Clicks
+    definition: Clicks from Google Search results to the property.
+    source: Reported by Google Search Console.
+  impressions:
+    label: Impressions
+    definition: >-
+      Times the property appeared in search results a searcher could have
+      seen.
+    source: Reported by Google Search Console.
+  ctr:
+    label: CTR (click-through rate)
+    definition: Share of impressions that became clicks.
+    source: Calculated by this plugin.
+    formula: SUM(clicks)::numeric / NULLIF(SUM(impressions), 0)
+  avg_position:
+    label: Average position
+    definition: >-
+      Impression-weighted average of Google's reported average position;
+      1 is the top result, lower is better.
+    source: Calculated from Google's per-row averages.
+    formula: SUM(position * impressions) / NULLIF(SUM(impressions), 0)
+  branded_share:
+    label: Branded share
+    definition: >-
+      Share of query-attributed impressions whose query matched the
+      property's brand regex.
+    source: Calculated by this plugin (gsc_query_daily.is_branded).
+    formula: >-
+      SUM(impressions) FILTER (WHERE is_branded)::numeric
+      / NULLIF(SUM(impressions), 0)
+  llm_share:
+    label: LLM-style share
+    definition: >-
+      Share of query-attributed impressions whose query matched the
+      "LLM-style (high confidence)" segment — a heuristic for AI-originated
+      searches, not Google-attributed AI traffic.
+    source: Calculated by this plugin (segment slug llm-high-confidence).
+    formula: >-
+      segment_impressions::numeric / NULLIF(total_query_impressions, 0)
+
+# ── Context ──────────────────────────────────────────────────────────────────
+
+# ── What only the owner can add ──────────────────────────────────────────────
+# Declared in onboarding.yaml and stored in gsc_onboarding. Load the brief
+# before judging any change: it says what the site is for and what matters.
+
+# The Overview adds these up as "Your context", a score out of 100 made of five
+# things worth twenty each: brand terms set (gsc_sites.brand_pattern), money
+# pages named, changes logged in the last 90 days, how recent the imported
+# Generative AI report is, and a value of a click. It measures what the owner
+# has added, not how well the plugin explains its data (the semantic score).
+# The rules are in src/google_search_console_context.py.
+user_context:
+  - id: onboarding
+    label: The onboarding answers for a website
+    added_in: This plugin, on the Onboarding tab
+    read_from: gsc_onboarding, or GET /api/plugins/google-search-console/onboarding/brief?site_url=
+    counts_when: A question has a row
+    example: "Goal: 12,000 non-brand clicks per 30 days by 2027-06-30"
+  - id: logged_changes
+    label: What was changed on a page and when
+    added_in: This plugin, on the Changes tab
+    read_from: gsc_changes
+    counts_when: A change is logged
+    example: Title and description rewritten on /guides/boots
+  - id: uploaded_reports
+    label: The four Google reports that are not in the API
+    added_in: This plugin, on the Imports tab
+    read_from: gsc_genai_daily, gsc_crawl_daily, gsc_coverage_daily, gsc_links_latest
+    counts_when: The last upload is recent (see the Overview)
+    example: The Generative AI report, exported monthly
+  - id: click_values
+    label: What a click on a page is worth
+    added_in: This plugin, on the Onboarding tab ("What is a click worth?")
+    read_from: gsc_onboarding where question_id is click_values (rows of page and value; page all is the value for every page)
+    counts_when: At least one row has a value above zero
+    example: "/guides/boots: 2.50 a click, in the owner's own currency"
+
+entities:
+  property: >-
+    A Search Console property (gsc_sites row): a domain property
+    (sc-domain:…) or a URL-prefix property. Everything in this plugin is
+    keyed by property; "site" and "property" are the same thing here.
+  query: >-
+    A search phrase typed (or spoken, or generated by an AI assistant) into
+    Google Search, as reported in gsc_query_daily. Google withholds rare
+    queries, so queries never sum to property totals.
+  page: A landing page on the property receiving search impressions.
+  segment: >-
+    A named regex over queries (gsc_segments) with daily per-property rollups
+    (gsc_segment_daily). One query can belong to many segments.
+
+rules:
+  - Never average the ctr or position columns across rows. Recompute CTR as a
+    ratio of sums; weight position by impressions.
+  - Query-level and page-level sums are always LESS than gsc_daily totals for
+    the same days — Google withholds rows. Report the gap as "unattributed",
+    never force the numbers to reconcile.
+  - Search-appearance rows overlap (one result can carry several
+    appearances); never sum across appearance values and compare to totals.
+  - gsc_segment_daily.queries is a distinct count — never SUM it across days.
+  - Different search types are different universes — gsc_multimodal_daily
+    (visual search) is not a subset of gsc_daily (web) and must not be added
+    to it.
+  - Aggregations across properties must join gsc_sites and filter enabled,
+    or disabled properties' history leaks into totals.
+  - The last one or two dates are provisional or missing (Google finalises
+    ~2 days in arrears); exclude them from week-over-week comparisons.
+
+glossary:
+  property: A verified site in Google Search Console; this plugin's top-level unit.
+  domain property: "sc-domain: property covering every subdomain and protocol."
+  striking distance: >-
+    Queries ranking in positions 4–20 — close enough that on-page work can
+    plausibly reach the top three.
+  zero-click fingerprint: >-
+    Sustained impressions with near-zero clicks on conversational queries —
+    the pattern of AI assistants reading a page to answer a user who then
+    never visits.
+  branded query: >-
+    A query containing the property's brand name. Two splits exist here: the
+    plugin's regex split (is_branded) and Google's own (gsc_branded_daily).
+  visual search: >-
+    Google Lens, Circle to Search and image-upload searches — the API's
+    webMultimodal search type.
+  segment: A named regex that classifies stored queries; see entities.
+
+sensitive:
+  - >-
+    The Google service-account key (client_email, private_key) lives in
+    NousViz's encrypted credentials store — it is never in these tables, the
+    repo, or .env. Never echo it.
+  - >-
+    gsc_query_daily.query can contain what people typed into Google —
+    occasionally including names or leaked AI-prompt fragments. Treat query
+    text as end-user content: fine to analyse, never to publish verbatim
+    without review.
+
+not_in_this_data:
+  - >-
+    Google's "Generative AI features" report (AI Overviews / AI Mode) is not
+    in the Search Console API — it reaches gsc_genai_daily only when the
+    operator imports the UI's zip export on the Imports tab, so its coverage
+    is whatever has been imported. The regex segments are heuristics over
+    ordinary queries, not Google-attributed AI traffic.
+  - >-
+    Queries Google withholds for privacy or rarity — typically a large share
+    of impressions. They exist only in gsc_daily totals as the unattributed
+    gap.
+  - >-
+    Discover and Google News traffic (API search types this plugin does not
+    sync) and Core Web Vitals. Crawl stats, page indexing and latest links
+    exist only as far as the operator has imported the UI exports —
+    continuous history is not guaranteed.
+  - >-
+    Anything older than the 16 months Google serves (counted back from the
+    day Full history first finished for a property), days still waiting to
+    be fetched (the Properties tab shows how many), and hourly data before
+    v0.4.0 first ran.
+  - >-
+    Revenue, conversions, sessions or any post-click behaviour — this is
+    search-results data only; nothing here says what happened after the
+    click.

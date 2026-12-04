@@ -1,0 +1,383 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# insights.yaml — scored insight cards for the host's Insights page.
+#
+# Schema: queries: [{id, label, description, sql, severity, fallback_empty}]
+# (core v1.0.x routes/insights.py). A card fires when its SQL returns rows;
+# fallback_empty: true means "no rows" is a quiet pass, not an error.
+#
+# All SQL is read-only, joins gsc_sites and filters enabled, and anchors
+# week-over-week windows at CURRENT_DATE - 2 because Google finalises data
+# about two days in arrears (the last two days are provisional).
+# ─────────────────────────────────────────────────────────────────────────────
+
+queries:
+  - id: llm_ctr_gap
+    label: AI is reading you without sending clicks
+    severity: warning
+    fallback_empty: true
+    description: >-
+      Properties where LLM-style queries (the llm-high-confidence segment)
+      drew meaningful impressions over the last 28 days but converted to
+      clicks at under a quarter of the property's overall CTR — the
+      zero-click fingerprint of AI assistants answering from your content.
+    sql: |
+      WITH seg AS (
+        SELECT sd.site_url,
+               SUM(sd.impressions) AS seg_impr,
+               SUM(sd.clicks)      AS seg_clicks
+        FROM gsc_segment_daily sd
+        JOIN gsc_segments seg ON seg.id = sd.segment_id
+                             AND seg.slug = 'llm-high-confidence'
+        JOIN gsc_sites s ON s.site_url = sd.site_url AND s.enabled
+        WHERE sd.date >= CURRENT_DATE - 30 AND sd.date < CURRENT_DATE - 2
+        GROUP BY sd.site_url
+      ),
+      tot AS (
+        SELECT d.site_url,
+               SUM(d.impressions) AS impr,
+               SUM(d.clicks)      AS clicks
+        FROM gsc_daily d
+        JOIN gsc_sites s ON s.site_url = d.site_url AND s.enabled
+        WHERE d.date >= CURRENT_DATE - 30 AND d.date < CURRENT_DATE - 2
+        GROUP BY d.site_url
+      )
+      SELECT seg.site_url AS property,
+             seg.seg_impr AS llm_impressions,
+             seg.seg_clicks AS llm_clicks,
+             ROUND(seg.seg_clicks::numeric / NULLIF(seg.seg_impr, 0) * 100, 2) AS llm_ctr_pct,
+             ROUND(tot.clicks::numeric / NULLIF(tot.impr, 0) * 100, 2)         AS site_ctr_pct
+      FROM seg
+      JOIN tot ON tot.site_url = seg.site_url
+      WHERE seg.seg_impr >= 500
+        AND seg.seg_clicks::numeric / NULLIF(seg.seg_impr, 0)
+            < 0.25 * (tot.clicks::numeric / NULLIF(tot.impr, 0))
+      ORDER BY seg.seg_impr DESC
+
+  - id: zero_click_queries
+    label: High-impression queries with zero clicks
+    severity: info
+    fallback_empty: true
+    description: >-
+      Queries that were shown at least 200 times in the last 28 days without
+      a single click. Candidates for snippet/title work — or evidence the
+      answer is being consumed in the results page or by an AI assistant.
+    sql: |
+      SELECT q.site_url AS property,
+             q.query,
+             SUM(q.impressions) AS impressions,
+             ROUND(SUM(q.position * q.impressions) / NULLIF(SUM(q.impressions), 0), 1) AS avg_position
+      FROM gsc_query_daily q
+      JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+      WHERE q.date >= CURRENT_DATE - 30 AND q.date < CURRENT_DATE - 2
+      GROUP BY q.site_url, q.query
+      HAVING SUM(q.impressions) >= 200 AND SUM(q.clicks) = 0
+      ORDER BY SUM(q.impressions) DESC
+      LIMIT 15
+
+  - id: striking_distance_movers
+    label: Striking-distance queries on the move
+    severity: info
+    fallback_empty: true
+    description: >-
+      Queries ranking 4–20 whose impression-weighted position improved by a
+      full position or more week over week (minimum 50 impressions each
+      week). These are the ones a content push can carry into the top three.
+    sql: |
+      WITH w AS (
+        SELECT q.site_url, q.query,
+               CASE WHEN q.date >= CURRENT_DATE - 9  THEN 'tw' ELSE 'lw' END AS wk,
+               SUM(q.impressions) AS impr,
+               SUM(q.position * q.impressions) / NULLIF(SUM(q.impressions), 0) AS pos
+        FROM gsc_query_daily q
+        JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+        WHERE q.date >= CURRENT_DATE - 16 AND q.date < CURRENT_DATE - 2
+        GROUP BY q.site_url, q.query, 3
+      )
+      SELECT tw.site_url AS property,
+             tw.query,
+             ROUND(lw.pos, 1) AS last_week_position,
+             ROUND(tw.pos, 1) AS this_week_position,
+             tw.impr AS this_week_impressions
+      FROM w tw
+      JOIN w lw ON lw.site_url = tw.site_url AND lw.query = tw.query
+              AND tw.wk = 'tw' AND lw.wk = 'lw'
+      WHERE tw.impr >= 50 AND lw.impr >= 50
+        AND tw.pos BETWEEN 4 AND 20
+        AND lw.pos - tw.pos >= 1.0
+      ORDER BY (lw.pos - tw.pos) DESC
+      LIMIT 15
+
+  - id: branded_share_shift
+    label: Branded share moved
+    severity: info
+    fallback_empty: true
+    description: >-
+      Properties whose branded share of query-attributed impressions (regex
+      split) moved by five percentage points or more week over week. A rising
+      share can mean brand growth — or non-branded visibility decay.
+    sql: |
+      WITH w AS (
+        SELECT q.site_url,
+               CASE WHEN q.date >= CURRENT_DATE - 9 THEN 'tw' ELSE 'lw' END AS wk,
+               SUM(q.impressions) FILTER (WHERE q.is_branded)::numeric
+                 / NULLIF(SUM(q.impressions), 0) AS share,
+               SUM(q.impressions) AS impr
+        FROM gsc_query_daily q
+        JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+        WHERE q.date >= CURRENT_DATE - 16 AND q.date < CURRENT_DATE - 2
+        GROUP BY q.site_url, 2
+      )
+      SELECT tw.site_url AS property,
+             ROUND(lw.share * 100, 1) AS last_week_branded_pct,
+             ROUND(tw.share * 100, 1) AS this_week_branded_pct
+      FROM w tw
+      JOIN w lw ON lw.site_url = tw.site_url AND tw.wk = 'tw' AND lw.wk = 'lw'
+      WHERE tw.impr >= 1000 AND lw.impr >= 1000
+        AND ABS(COALESCE(tw.share, 0) - COALESCE(lw.share, 0)) >= 0.05
+      ORDER BY ABS(tw.share - lw.share) DESC
+
+  - id: multimodal_growth
+    label: Visual search is growing
+    severity: info
+    fallback_empty: true
+    description: >-
+      Properties whose visual-search impressions (Google Lens, Circle to
+      Search) grew by half or more week over week with at least 100
+      impressions — images worth optimising while the surface is young.
+    sql: |
+      WITH w AS (
+        SELECT m.site_url,
+               CASE WHEN m.date >= CURRENT_DATE - 9 THEN 'tw' ELSE 'lw' END AS wk,
+               SUM(m.impressions) AS impr,
+               SUM(m.clicks) AS clicks
+        FROM gsc_multimodal_daily m
+        JOIN gsc_sites s ON s.site_url = m.site_url AND s.enabled
+        WHERE m.date >= CURRENT_DATE - 16 AND m.date < CURRENT_DATE - 2
+        GROUP BY m.site_url, 2
+      )
+      SELECT tw.site_url AS property,
+             lw.impr AS last_week_impressions,
+             tw.impr AS this_week_impressions,
+             tw.clicks AS this_week_clicks
+      FROM w tw
+      JOIN w lw ON lw.site_url = tw.site_url AND tw.wk = 'tw' AND lw.wk = 'lw'
+      WHERE tw.impr >= 100 AND tw.impr >= lw.impr * 1.5
+      ORDER BY tw.impr DESC
+
+  - id: appearance_swing
+    label: A search appearance swung hard
+    severity: warning
+    fallback_empty: true
+    description: >-
+      Search-appearance types (review snippets, video, product snippets, …)
+      whose impressions moved 40% or more week over week on at least 100
+      impressions. Sudden drops often mean lost structured-data eligibility.
+    sql: |
+      WITH w AS (
+        SELECT a.site_url, a.appearance,
+               CASE WHEN a.date >= CURRENT_DATE - 9 THEN 'tw' ELSE 'lw' END AS wk,
+               SUM(a.impressions) AS impr
+        FROM gsc_appearance_daily a
+        JOIN gsc_sites s ON s.site_url = a.site_url AND s.enabled
+        WHERE a.date >= CURRENT_DATE - 16 AND a.date < CURRENT_DATE - 2
+        GROUP BY a.site_url, a.appearance, 3
+      )
+      SELECT tw.site_url AS property,
+             tw.appearance,
+             lw.impr AS last_week_impressions,
+             tw.impr AS this_week_impressions,
+             ROUND((tw.impr - lw.impr)::numeric / NULLIF(lw.impr, 0) * 100) AS change_pct
+      FROM w tw
+      JOIN w lw ON lw.site_url = tw.site_url AND lw.appearance = tw.appearance
+              AND tw.wk = 'tw' AND lw.wk = 'lw'
+      WHERE GREATEST(tw.impr, lw.impr) >= 100
+        AND ABS(tw.impr - lw.impr)::numeric / NULLIF(lw.impr, 0) >= 0.4
+      ORDER BY ABS(tw.impr - lw.impr) DESC
+
+  # ── v0.11.0: what the newer tabs compute, as cards ─────────────────────────
+  # Same rules as above, plus one: no percent sign in any SQL here.
+
+  - id: dominant_search
+    label: One search is most of a position
+    severity: info
+    fallback_empty: true
+    description: >-
+      A single non-brand search carries 60 per cent or more of the
+      impressions at its position over the last 90 days (positions 1 to 10,
+      at least 1,000 impressions there). The click rate shown for that
+      position is really that search's, and anything you do to its result
+      moves the whole position. Worth knowing before reading the
+      Opportunities tab.
+    sql: |
+      WITH s AS (
+        SELECT q.site_url, MAX(q.query) AS query,
+               SUM(q.clicks) AS clicks, SUM(q.impressions) AS impressions,
+               GREATEST(1, floor(SUM(q.position * q.impressions) / NULLIF(SUM(q.impressions), 0) + 0.5))::int AS pos
+        FROM gsc_query_daily q
+        JOIN gsc_sites st ON st.site_url = q.site_url AND st.enabled
+        WHERE NOT q.is_branded AND q.date >= CURRENT_DATE - 92 AND q.date < CURRENT_DATE - 2
+        GROUP BY q.site_url, q.query_hash
+        HAVING SUM(q.impressions) > 0
+      ), b AS (
+        SELECT site_url, pos, SUM(impressions) AS total FROM s WHERE pos <= 10 GROUP BY site_url, pos
+      )
+      SELECT s.site_url AS property, s.pos AS position, s.query AS search,
+             s.impressions, ROUND(s.impressions::numeric / b.total * 100) AS share_of_position,
+             ROUND(s.clicks::numeric / s.impressions * 100, 2) AS click_rate
+      FROM s JOIN b ON b.site_url = s.site_url AND b.pos = s.pos
+      WHERE b.total >= 1000 AND s.impressions >= 0.6 * b.total
+      ORDER BY s.impressions DESC
+
+  - id: next_year_ahead
+    label: Searches for next year have overtaken this year
+    severity: info
+    fallback_empty: true
+    description: >-
+      In the last full week, searches naming next year drew more impressions
+      than searches naming this year (and at least 50). Time to update pages
+      whose titles still carry this year. The Opportunities tab shows the
+      weeks and the searches.
+    sql: |
+      WITH wk AS (
+        SELECT (date_trunc('week', CURRENT_DATE - 2)::date - 7) AS a,
+               date_trunc('week', CURRENT_DATE - 2)::date AS b,
+               extract(year FROM CURRENT_DATE - 2)::int AS y
+      ), t AS (
+        SELECT q.site_url, wk.y,
+               COALESCE(SUM(q.impressions) FILTER (WHERE q.query ~ ('\m' || (wk.y + 1)::text || '\M')), 0) AS next_year,
+               COALESCE(SUM(q.impressions) FILTER (WHERE q.query ~ ('\m' || wk.y::text || '\M')), 0) AS this_year
+        FROM gsc_query_daily q
+        JOIN gsc_sites st ON st.site_url = q.site_url AND st.enabled
+        CROSS JOIN wk
+        WHERE q.date >= wk.a AND q.date < wk.b
+        GROUP BY q.site_url, wk.y
+      )
+      SELECT site_url AS property, y + 1 AS next_year,
+             next_year AS next_year_impressions, this_year AS this_year_impressions
+      FROM t
+      WHERE next_year >= 50 AND next_year > this_year
+      ORDER BY next_year DESC
+
+  - id: change_has_result
+    label: A change you logged can now be judged
+    severity: info
+    fallback_empty: true
+    description: >-
+      A change logged on the Changes tab reached its 28th day of data within
+      the last week, so the before and after are now comparable. Open the
+      Changes tab for the result and the likely cause.
+    sql: |
+      SELECT c.site_url AS property, c.page, c.kind AS what_changed,
+             to_char(c.changed_on, 'YYYY-MM-DD') AS changed_on
+      FROM gsc_changes c
+      JOIN gsc_sites st ON st.site_url = c.site_url AND st.enabled
+      JOIN (SELECT site_url, MAX(date) AS last FROM gsc_daily GROUP BY site_url) d ON d.site_url = c.site_url
+      WHERE c.changed_on + 27 <= d.last AND c.changed_on + 27 > d.last - 7
+      ORDER BY c.changed_on DESC
+
+  - id: pages_down_on_last_year
+    label: Pages well down on the same season last year
+    severity: warning
+    fallback_empty: true
+    description: >-
+      Pages with at least 30 clicks in the same 91 days a year ago that are
+      down a fifth or more now, counted per website. Only when the earlier
+      period is stored. The Changes tab lists them with what happened to
+      each.
+    sql: |
+      WITH e AS (
+        SELECT site_url, MAX(date) AS last FROM gsc_page_daily GROUP BY site_url
+      ), p AS (
+        SELECT g.site_url, g.page_hash,
+               COALESCE(SUM(g.clicks) FILTER (WHERE g.date > e.last - 91), 0) AS now_clicks,
+               COALESCE(SUM(g.clicks) FILTER (WHERE g.date <= e.last - 364), 0) AS then_clicks
+        FROM gsc_page_daily g
+        JOIN e ON e.site_url = g.site_url
+        JOIN gsc_sites st ON st.site_url = g.site_url AND st.enabled
+        WHERE g.date > e.last - 91 OR (g.date > e.last - 455 AND g.date <= e.last - 364)
+        GROUP BY g.site_url, g.page_hash
+      ), stored AS (
+        SELECT g.site_url, COUNT(DISTINCT g.date) AS then_days
+        FROM gsc_page_daily g JOIN e ON e.site_url = g.site_url
+        WHERE g.date > e.last - 455 AND g.date <= e.last - 364
+        GROUP BY g.site_url
+      )
+      SELECT p.site_url AS property,
+             COUNT(*) AS pages_down,
+             SUM(p.then_clicks - p.now_clicks) AS clicks_lost
+      FROM p
+      JOIN stored ON stored.site_url = p.site_url AND stored.then_days >= 82
+      WHERE p.then_clicks >= 30 AND p.now_clicks <= 0.8 * p.then_clicks
+      GROUP BY p.site_url
+      ORDER BY 3 DESC
+
+  - id: upload_stale
+    label: An uploaded report has gone stale
+    severity: warning
+    fallback_empty: true
+    description: >-
+      One of the reports Google keeps out of its API (Generative AI, crawl
+      stats, page indexing) reaches back more than 35 days, or latest links
+      was last uploaded more than 100 days ago. The panels they feed are out
+      of date until you download the report from Search Console and drop it
+      on the Imports tab.
+    sql: |
+      SELECT x.site_url AS property, x.report, x.days AS days_old
+      FROM (
+        SELECT g.site_url, 'Generative AI' AS report, (CURRENT_DATE - MAX(g.date)) AS days, 35 AS allowed
+        FROM gsc_genai_daily g JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled GROUP BY g.site_url
+        UNION ALL
+        SELECT c.site_url, 'Crawl stats', (CURRENT_DATE - MAX(c.date)), 35
+        FROM gsc_crawl_daily c JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled GROUP BY c.site_url
+        UNION ALL
+        SELECT v.site_url, 'Page indexing', (CURRENT_DATE - MAX(v.date)), 35
+        FROM gsc_coverage_daily v JOIN gsc_sites s ON s.site_url = v.site_url AND s.enabled GROUP BY v.site_url
+        UNION ALL
+        SELECT i.site_url, 'Latest links', (CURRENT_DATE - MAX(i.imported_at)::date), 100
+        FROM gsc_imports i JOIN gsc_sites s ON s.site_url = i.site_url AND s.enabled
+        WHERE i.kind = 'links' GROUP BY i.site_url
+      ) x
+      WHERE x.days > x.allowed
+      ORDER BY x.days DESC
+
+  - id: history_to_fetch
+    label: Older history is still on Google's side
+    severity: warning
+    fallback_empty: true
+    description: >-
+      An enabled website holds less than the 16 months Google serves, and
+      Google drops the oldest day every night. With Full history on, each
+      sync spends up to an hour fetching older days, oldest first; this card
+      clears when nothing is left. If it stays for days, check that syncs are running.
+    sql: |
+      SELECT d.site_url AS property,
+             GREATEST(0,
+               COALESCE((st.value->'history'->>'floor')::date, d.first_day)
+               - GREATEST(COALESCE((st.value->'history'->>'cursor')::date, w.oldest), w.oldest)
+             ) AS older_days_to_fetch,
+             to_char(d.first_day, 'YYYY-MM-DD') AS stored_from
+      FROM (SELECT g.site_url, MIN(g.date) AS first_day FROM gsc_daily g
+            JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled GROUP BY g.site_url) d
+      CROSS JOIN (SELECT (CURRENT_DATE - INTERVAL '16 months')::date AS oldest) w
+      LEFT JOIN gsc_sync_state st ON st.key = 'site:' || d.site_url
+      WHERE NOT COALESCE((st.value->'history'->>'done')::boolean, false)
+        AND COALESCE((st.value->'history'->>'floor')::date, d.first_day)
+            > GREATEST(COALESCE((st.value->'history'->>'cursor')::date, w.oldest), w.oldest)
+      ORDER BY 2 DESC
+
+  - id: onboarding_not_started
+    label: A website the plugin knows nothing about
+    severity: info
+    fallback_empty: true
+    description: >-
+      An enabled website has data but none of the onboarding questions
+      answered, so neither the dashboards nor an agent know what it is for or
+      what you want from it. The Onboarding tab takes a few minutes.
+    sql: |
+      SELECT s.site_url AS property
+      FROM gsc_sites s
+      WHERE s.enabled
+        AND EXISTS (SELECT 1 FROM gsc_daily d WHERE d.site_url = s.site_url)
+        AND NOT EXISTS (SELECT 1 FROM gsc_onboarding o WHERE o.site_url = s.site_url)
+      ORDER BY 1
+

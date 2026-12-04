@@ -1,0 +1,22 @@
+# dashboards/explorer.yaml — interactive query / page explorer.
+#
+# One custom widget. The declarative `table` panel can't sort, search, filter
+# or paginate (appendix-gotchas.md G-17), and all four are the point of this
+# tab, so it's React over the /explore route rather than SQL in YAML.
+#
+# Everything under `config:` reaches the widget verbatim as props.config.
+
+title: Search Console Explorer
+db_engine: postgres
+
+panels:
+  - id: gsc_explorer
+    type: custom
+    component: GscExplorer
+    config:
+      endpoint: "/api/plugins/google-search-console/explore"
+      filters_endpoint: "/api/plugins/google-search-console/explore/filters"
+      page_size: 50
+      default_days: 28
+      default_dimension: query
+      day_presets: [7, 28, 90, 180]

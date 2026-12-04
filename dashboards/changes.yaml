@@ -1,0 +1,40 @@
+# dashboards/changes.yaml — did it work? (v0.9.0)
+#
+# One custom widget: logging a change is a write, and selecting a change to
+# see its days is interaction; declarative panels do neither.
+#
+# The table below it is plain SQL, so the log itself is visible before the
+# operator has trusted the plugin's widgets.
+
+title: Search Console Changes
+db_engine: postgres
+refresh_seconds: 300
+
+panels:
+  - id: gsc_changes
+    type: custom
+    component: GscChanges
+    config:
+      endpoint: "/api/plugins/google-search-console/changes"
+      sites_endpoint: "/api/plugins/google-search-console/explore/filters"
+
+  - id: change_log
+    type: table
+    label: Change log
+    query: >
+      SELECT to_char(c.changed_on, 'YYYY-MM-DD') AS changed_on,
+             c.site_url AS property,
+             c.page,
+             c.kind,
+             c.note
+      FROM gsc_changes c
+      JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled
+      ORDER BY c.changed_on DESC, c.id DESC
+      LIMIT 100
+    columns:
+      - { key: changed_on, label: Date }
+      - { key: property,   label: Property }
+      - { key: page,       label: Page }
+      - { key: kind,       label: What changed }
+      - { key: note,       label: Note }
+    fallback_empty: true

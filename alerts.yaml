@@ -1,0 +1,240 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# alerts.yaml — ready-made alerts for core's Alerts page.
+#
+# The user picks one in Alerts, New alert, and sets the condition, the
+# schedule and where it is sent. They never see or edit the SQL.
+#
+# Contract (core v1.1.0, apps/api/src/alert_queries.py):
+#   * one SELECT (or WITH … SELECT) per query, no semicolon;
+#   * it returns group_name, current_value and, to allow a comparison,
+#     baseline_value;
+#   * {period_start} {period_end} {baseline_start} {baseline_end} are filled
+#     in by core as dates, [start, end); other {names} must be declared under
+#     params;
+#   * every placeholder becomes a bound parameter written %(name)s, so the
+#     SQL must contain NO PERCENT SIGN of its own.
+#
+# Three rules every query here follows:
+#   1. Two days back. Google finalises a day about two days late, so each
+#      window is shifted back two days. Without that, "yesterday" would
+#      always be a day with no data and every alert would read zero.
+#   2. Like with like. The baseline is scaled to the length of the period, so
+#      "against the 7-day average" (a 7-day baseline, a 1-day period) and
+#      "against the previous period" both compare the same number of days.
+#   3. Enabled websites only, and only groups whose baseline reaches the
+#      declared minimum, so a tiny group cannot cry wolf.
+#
+# Run on Postgres, with parameters bound as core binds them, by
+# tests/test_alerts_insights.py.
+# ─────────────────────────────────────────────────────────────────────────────
+
+queries:
+  - id: clicks_by_website
+    label: Clicks, per website
+    description: >-
+      All clicks from Google Search for each enabled website. The alert to
+      have if you have only one: it catches a penalty, a site outage, pages
+      dropping out of the index and broken tracking alike.
+    value_label: clicks in the period
+    default_period: rolling_7d
+    default_condition: { type: threshold_drop, threshold: -30 }
+    params:
+      min_clicks: { type: number, default: 50, label: Ignore websites with fewer baseline clicks than }
+    sql: |
+      WITH w AS (
+        SELECT ({period_start}::date - 2) AS p0, ({period_end}::date - 2) AS p1,
+               ({baseline_start}::date - 2) AS b0, ({baseline_end}::date - 2) AS b1
+      ), t AS (
+        SELECT d.site_url,
+               COALESCE(SUM(d.clicks) FILTER (WHERE d.date >= w.p0 AND d.date < w.p1), 0) AS cur,
+               COALESCE(SUM(d.clicks) FILTER (WHERE d.date >= w.b0 AND d.date < w.b1), 0)::numeric
+                 * (w.p1 - w.p0) / NULLIF(w.b1 - w.b0, 0) AS base
+        FROM gsc_daily d
+        JOIN gsc_sites s ON s.site_url = d.site_url AND s.enabled
+        CROSS JOIN w
+        WHERE d.date >= LEAST(w.b0, w.p0) AND d.date < w.p1
+        GROUP BY d.site_url, w.p0, w.p1, w.b0, w.b1
+      )
+      SELECT site_url AS group_name, cur AS current_value, ROUND(base, 2) AS baseline_value
+      FROM t
+      WHERE base >= {min_clicks}
+      ORDER BY site_url
+
+  - id: non_brand_clicks_by_website
+    label: Non-brand clicks, per website
+    description: >-
+      Clicks from searches that do not contain your brand terms, for each
+      enabled website. Brand clicks holding while these fall is the usual
+      sign of a ranking problem rather than a marketing one. Counted from the
+      searches Google names, the same way in both periods.
+    value_label: non-brand clicks in the period
+    default_period: rolling_7d
+    default_condition: { type: threshold_drop, threshold: -30 }
+    params:
+      min_clicks: { type: number, default: 30, label: Ignore websites with fewer baseline clicks than }
+    sql: |
+      WITH w AS (
+        SELECT ({period_start}::date - 2) AS p0, ({period_end}::date - 2) AS p1,
+               ({baseline_start}::date - 2) AS b0, ({baseline_end}::date - 2) AS b1
+      ), t AS (
+        SELECT q.site_url,
+               COALESCE(SUM(q.clicks) FILTER (WHERE q.date >= w.p0 AND q.date < w.p1), 0) AS cur,
+               COALESCE(SUM(q.clicks) FILTER (WHERE q.date >= w.b0 AND q.date < w.b1), 0)::numeric
+                 * (w.p1 - w.p0) / NULLIF(w.b1 - w.b0, 0) AS base
+        FROM gsc_query_daily q
+        JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+        CROSS JOIN w
+        WHERE NOT q.is_branded AND q.date >= LEAST(w.b0, w.p0) AND q.date < w.p1
+        GROUP BY q.site_url, w.p0, w.p1, w.b0, w.b1
+      )
+      SELECT site_url AS group_name, cur AS current_value, ROUND(base, 2) AS baseline_value
+      FROM t
+      WHERE base >= {min_clicks}
+      ORDER BY site_url
+
+  - id: position_by_website
+    label: Average position, per website
+    description: >-
+      Impression-weighted average position for each enabled website. A higher
+      number is a worse position, so this one alerts on a RISE. Catches the
+      slow slide that is easy to miss by eye.
+    value_label: average position in the period
+    default_period: rolling_7d
+    default_condition: { type: threshold_rise, threshold: 20 }
+    params:
+      min_impressions: { type: number, default: 1000, label: Ignore websites with fewer baseline impressions than }
+    sql: |
+      WITH w AS (
+        SELECT ({period_start}::date - 2) AS p0, ({period_end}::date - 2) AS p1,
+               ({baseline_start}::date - 2) AS b0, ({baseline_end}::date - 2) AS b1
+      ), t AS (
+        SELECT d.site_url,
+               SUM(d.position * d.impressions) FILTER (WHERE d.date >= w.p0 AND d.date < w.p1)
+                 / NULLIF(SUM(d.impressions) FILTER (WHERE d.date >= w.p0 AND d.date < w.p1), 0) AS cur,
+               SUM(d.position * d.impressions) FILTER (WHERE d.date >= w.b0 AND d.date < w.b1)
+                 / NULLIF(SUM(d.impressions) FILTER (WHERE d.date >= w.b0 AND d.date < w.b1), 0) AS base,
+               COALESCE(SUM(d.impressions) FILTER (WHERE d.date >= w.b0 AND d.date < w.b1), 0) AS base_impressions
+        FROM gsc_daily d
+        JOIN gsc_sites s ON s.site_url = d.site_url AND s.enabled
+        CROSS JOIN w
+        WHERE d.date >= LEAST(w.b0, w.p0) AND d.date < w.p1
+        GROUP BY d.site_url
+      )
+      SELECT site_url AS group_name, ROUND(cur::numeric, 2) AS current_value, ROUND(base::numeric, 2) AS baseline_value
+      FROM t
+      WHERE cur IS NOT NULL AND base IS NOT NULL AND base_impressions >= {min_impressions}
+      ORDER BY site_url
+
+  - id: money_page_clicks
+    label: Clicks to each money page
+    description: >-
+      Clicks to each page you named as a money page in Onboarding, one group
+      per page. Empty until money pages are named there. A drop on one of
+      these matters more than the same drop anywhere else.
+    value_label: clicks to the page in the period
+    default_period: rolling_7d
+    default_condition: { type: threshold_drop, threshold: -30 }
+    params:
+      min_clicks: { type: number, default: 10, label: Ignore pages with fewer baseline clicks than }
+    sql: |
+      WITH w AS (
+        SELECT ({period_start}::date - 2) AS p0, ({period_end}::date - 2) AS p1,
+               ({baseline_start}::date - 2) AS b0, ({baseline_end}::date - 2) AS b1
+      ), money AS (
+        SELECT DISTINCT o.site_url,
+               rtrim(regexp_replace(e.page, '^https?://[^/]+', ''), '/') AS path
+        FROM gsc_onboarding o
+        JOIN gsc_sites s ON s.site_url = o.site_url AND s.enabled
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+          CASE WHEN jsonb_typeof(o.value) = 'array' THEN o.value ELSE '[]'::jsonb END) AS e(page)
+        WHERE o.question_id = 'money_pages'
+      ), t AS (
+        SELECT m.site_url, m.path,
+               COALESCE(SUM(p.clicks) FILTER (WHERE p.date >= w.p0 AND p.date < w.p1), 0) AS cur,
+               COALESCE(SUM(p.clicks) FILTER (WHERE p.date >= w.b0 AND p.date < w.b1), 0)::numeric
+                 * (w.p1 - w.p0) / NULLIF(w.b1 - w.b0, 0) AS base
+        FROM money m
+        CROSS JOIN w
+        JOIN gsc_page_daily p
+          ON p.site_url = m.site_url
+         AND rtrim(regexp_replace(p.page, '^https?://[^/]+', ''), '/') = m.path
+         AND p.date >= LEAST(w.b0, w.p0) AND p.date < w.p1
+        GROUP BY m.site_url, m.path, w.p0, w.p1, w.b0, w.b1
+      )
+      SELECT site_url || ' ' || CASE WHEN path = '' THEN '/' ELSE path END AS group_name,
+             cur AS current_value, ROUND(base, 2) AS baseline_value
+      FROM t
+      WHERE base >= {min_clicks}
+      ORDER BY 1
+
+  - id: clicks_by_market
+    label: Clicks from each of your markets
+    description: >-
+      Clicks from each country you named in Onboarding as one that matters,
+      one group per website and country. Empty until markets are named there.
+      Catches a loss in one country that the total hides.
+    value_label: clicks from the country in the period
+    default_period: rolling_7d
+    default_condition: { type: threshold_drop, threshold: -30 }
+    params:
+      min_clicks: { type: number, default: 20, label: Ignore markets with fewer baseline clicks than }
+    sql: |
+      WITH w AS (
+        SELECT ({period_start}::date - 2) AS p0, ({period_end}::date - 2) AS p1,
+               ({baseline_start}::date - 2) AS b0, ({baseline_end}::date - 2) AS b1
+      ), markets AS (
+        SELECT DISTINCT o.site_url, lower(e.code) AS country
+        FROM gsc_onboarding o
+        JOIN gsc_sites s ON s.site_url = o.site_url AND s.enabled
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+          CASE WHEN jsonb_typeof(o.value) = 'array' THEN o.value ELSE '[]'::jsonb END) AS e(code)
+        WHERE o.question_id = 'markets'
+      ), t AS (
+        SELECT m.site_url, m.country,
+               COALESCE(SUM(d.clicks) FILTER (WHERE d.date >= w.p0 AND d.date < w.p1), 0) AS cur,
+               COALESCE(SUM(d.clicks) FILTER (WHERE d.date >= w.b0 AND d.date < w.b1), 0)::numeric
+                 * (w.p1 - w.p0) / NULLIF(w.b1 - w.b0, 0) AS base
+        FROM markets m
+        CROSS JOIN w
+        JOIN gsc_dim_daily d
+          ON d.site_url = m.site_url AND d.country = m.country
+         AND d.date >= LEAST(w.b0, w.p0) AND d.date < w.p1
+        GROUP BY m.site_url, m.country, w.p0, w.p1, w.b0, w.b1
+      )
+      SELECT site_url || ' ' || upper(country) AS group_name,
+             cur AS current_value, ROUND(base, 2) AS baseline_value
+      FROM t
+      WHERE base >= {min_clicks}
+      ORDER BY 1
+
+  - id: upload_age_days
+    label: Age of each uploaded report
+    description: >-
+      Days since each of the four reports Google keeps out of its API last
+      reached: Generative AI, crawl stats, page indexing (by the newest day
+      in the data) and latest links (by the day of the upload). Only reports
+      uploaded at least once are listed. Set it to alert above 35 days and
+      you will be reminded once a month.
+    value_label: days old
+    default_period: yesterday
+    default_condition: { type: absolute_above, threshold: 35 }
+    sql: |
+      SELECT x.site_url || ' ' || x.report AS group_name,
+             x.days AS current_value,
+             0 AS baseline_value
+      FROM (
+        SELECT g.site_url, 'Generative AI' AS report, (CURRENT_DATE - MAX(g.date)) AS days
+        FROM gsc_genai_daily g JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled GROUP BY g.site_url
+        UNION ALL
+        SELECT c.site_url, 'Crawl stats', (CURRENT_DATE - MAX(c.date))
+        FROM gsc_crawl_daily c JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled GROUP BY c.site_url
+        UNION ALL
+        SELECT v.site_url, 'Page indexing', (CURRENT_DATE - MAX(v.date))
+        FROM gsc_coverage_daily v JOIN gsc_sites s ON s.site_url = v.site_url AND s.enabled GROUP BY v.site_url
+        UNION ALL
+        SELECT i.site_url, 'Latest links', (CURRENT_DATE - MAX(i.imported_at)::date)
+        FROM gsc_imports i JOIN gsc_sites s ON s.site_url = i.site_url AND s.enabled
+        WHERE i.kind = 'links' GROUP BY i.site_url
+      ) x
+      WHERE x.days IS NOT NULL
+      ORDER BY 1

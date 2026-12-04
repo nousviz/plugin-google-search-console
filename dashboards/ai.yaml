@@ -1,0 +1,402 @@
+# dashboards/ai.yaml — AI & Search Surfaces.
+#
+# One custom widget at the top (GscAi, v0.12.0), then declarative panels
+# that render from SQL alone: query-segment trends built on
+# gsc_segment_daily, the per-query LLM view, visual search
+# (gsc_multimodal_daily), search appearance (gsc_appearance_daily),
+# Google's branded split next to the regex one, and hour-of-day activity from
+# gsc_hourly.
+#
+# Honesty notes baked into the labels:
+# - Segment numbers come from named queries only (Google withholds most
+#   queries for privacy), so they understate reality — same caveat as the
+#   branded split on the Overview.
+# - "LLM-style" is a phrasing heuristic, not an attribution Google provides.
+#   The Generative AI report in Search Console's own UI is NOT available
+#   through the API (verified 2026-12-01), so a regex lens on named queries is
+#   the closest the API allows.
+#
+# Reference: nousviz-plugin-authoring docs/04-dashboards-declarative.md
+
+title: AI & Search Surfaces
+db_engine: postgres
+refresh_seconds: 300
+
+panels:
+
+  # ── The page's own widget ─────────────────────────────────────────────────
+  # v0.12.0. Four figures that line up, Google's AI answers against all search
+  # on one scale, six groups of searches that read like prompts with examples,
+  # the pages Google's AI shows with a reading each, and what the page cannot
+  # show. It replaced the four stat tiles (core lays stat tiles out in one
+  # row as a label and a number, with no room for the sentence each needs).
+  # Before the operator trusts the plugin's widgets it shows a placeholder;
+  # the tables below still carry the numbers.
+  - id: ai_page
+    type: custom
+    component: GscAi
+    config:
+      endpoint: "/api/plugins/google-search-console/ai"
+      sites_endpoint: "/api/plugins/google-search-console/explore/filters"
+      imports_path: "/plugin/google-search-console/imports"
+
+  # ── Tables ────────────────────────────────────────────────────────────────
+  # The headline figures in words, one row each, so they are there before the
+  # widget is trusted and for anyone reading the tab as plain tables.
+  - id: ai_at_a_glance
+    type: table
+    label: The same 28 days, explained
+    query: >
+      WITH llm AS (
+        SELECT COALESCE(SUM(sd.impressions), 0) AS impressions, COALESCE(SUM(sd.clicks), 0) AS clicks
+        FROM gsc_segment_daily sd
+        JOIN gsc_segments seg ON seg.id = sd.segment_id AND seg.slug = 'llm-high-confidence'
+        JOIN gsc_sites s ON s.site_url = sd.site_url AND s.enabled
+        WHERE sd.date > CURRENT_DATE - 28
+      ), named AS (
+        SELECT COALESCE(SUM(q.impressions), 0) AS impressions
+        FROM gsc_query_daily q
+        JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+        WHERE q.date > CURRENT_DATE - 28
+      ), visual AS (
+        SELECT COALESCE(SUM(m.impressions), 0) AS impressions,
+               SUM(m.position * m.impressions) / NULLIF(SUM(m.impressions), 0) AS position
+        FROM gsc_multimodal_daily m
+        JOIN gsc_sites s ON s.site_url = m.site_url AND s.enabled
+        WHERE m.date > CURRENT_DATE - 28
+      ), google AS (
+        SELECT COALESCE(SUM(g.impressions), 0) AS impressions, COALESCE(SUM(g.clicks), 0) AS clicks,
+               to_char(MAX(g.date), 'YYYY-MM-DD') AS through
+        FROM gsc_genai_daily g
+        JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled
+        WHERE g.date > CURRENT_DATE - 28
+      )
+      SELECT x.measure, x.value, x.meaning
+      FROM (
+        SELECT 1 AS n, 'Google AI click rate, per cent' AS measure,
+               ROUND(100.0 * google.clicks / NULLIF(google.impressions, 0), 2) AS value,
+               'Counted by Google for AI Overviews and AI Mode, from the report you upload on the Imports tab. Reaches '
+                 || COALESCE(google.through, 'nothing yet: upload the Generative AI report') || '.' AS meaning
+        FROM google
+        UNION ALL
+        SELECT 2, 'LLM-style click rate, per cent',
+               ROUND(100.0 * llm.clicks / NULLIF(llm.impressions, 0), 2),
+               'Searches worded like prompts. Near zero is the sign of an AI reading the page for someone who then never visits.'
+        FROM llm
+        UNION ALL
+        SELECT 3, 'LLM-style share of named searches, per cent',
+               ROUND(100.0 * llm.impressions / NULLIF(named.impressions, 0), 2),
+               'How much of what Google names reads like a prompt. Inferred from wording, and Google hides most long searches, so read it as a floor.'
+        FROM llm, named
+        UNION ALL
+        SELECT 4, 'Visual search impressions',
+               visual.impressions,
+               'Google Lens, Circle to Search and image uploads. A separate kind of search: not part of the web totals.'
+        FROM visual
+        UNION ALL
+        SELECT 5, 'Visual search average position',
+               ROUND(visual.position::numeric, 2),
+               'Clusters near 1 because a visual search shows few results.'
+        FROM visual
+      ) x
+      ORDER BY x.n
+    columns:
+      - { key: measure, label: Measure }
+      - { key: value,   label: Value, type: number }
+      - { key: meaning, label: What it tells you }
+    fallback_empty: true
+
+
+  # ── Segments ──────────────────────────────────────────────────────────────
+
+  - id: segments_table
+    type: table
+    label: Query segments (28d, named queries only)
+    query: >
+      SELECT seg.label AS segment,
+             COALESCE(SUM(sd.queries), 0)::bigint AS queries,
+             COALESCE(SUM(sd.impressions), 0)::bigint AS impressions,
+             COALESCE(SUM(sd.clicks), 0)::bigint AS clicks,
+             ROUND(100.0 * SUM(sd.clicks) / NULLIF(SUM(sd.impressions), 0), 2)
+               AS ctr_pct
+      FROM gsc_segments seg
+      LEFT JOIN gsc_segment_daily sd ON sd.segment_id = seg.id
+        AND sd.date > CURRENT_DATE - 28
+        AND sd.site_url IN (SELECT site_url FROM gsc_sites WHERE enabled)
+      WHERE seg.enabled
+      GROUP BY seg.id, seg.label, seg.built_in
+      ORDER BY impressions DESC
+    columns:
+      - { key: segment,     label: Segment }
+      - { key: queries,     label: Queries,     type: number }
+      - { key: impressions, label: Impressions, type: number }
+      - { key: clicks,      label: Clicks,      type: number }
+      - { key: ctr_pct,     label: "CTR %",     type: number }
+    fallback_empty: true
+
+  - id: llm_trend
+    type: line_chart
+    label: LLM-style impressions per day (90d)
+    query: >
+      SELECT to_char(sd.date, 'YYYY-MM-DD') AS date,
+             SUM(sd.impressions)::bigint AS impressions
+      FROM gsc_segment_daily sd
+      JOIN gsc_segments seg ON seg.id = sd.segment_id
+        AND seg.slug = 'llm-high-confidence'
+      JOIN gsc_sites s ON s.site_url = sd.site_url AND s.enabled
+      WHERE sd.date > CURRENT_DATE - 90
+      GROUP BY sd.date
+      ORDER BY sd.date
+    x_key: date
+    y_key: impressions
+    x_label: Date
+    y_label: LLM-style impressions
+    fallback_empty: true
+
+  - id: llm_top_queries
+    type: table
+    label: Top LLM-style queries (28d) — what the AIs are asking
+    query: >
+      SELECT q.query AS query,
+             SUM(q.impressions)::bigint AS impressions,
+             SUM(q.clicks)::bigint AS clicks,
+             ROUND(SUM(q.position * q.impressions)::numeric
+                   / NULLIF(SUM(q.impressions), 0), 1) AS avg_position
+      FROM gsc_query_daily q
+      JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+      JOIN gsc_segments seg ON seg.slug = 'llm-high-confidence'
+        AND q.query ~* seg.pattern
+      WHERE q.date > CURRENT_DATE - 28
+      GROUP BY q.query
+      ORDER BY impressions DESC
+      LIMIT 25
+    columns:
+      - { key: query,        label: Query }
+      - { key: impressions,  label: Impressions, type: number }
+      - { key: clicks,       label: Clicks,      type: number }
+      - { key: avg_position, label: Avg pos,     type: number }
+    fallback_empty: true
+
+
+  # ── Google-attributed AI (imported) ───────────────────────────────────────
+  # gsc_genai_daily holds Google's OWN Generative AI report numbers, which the
+  # API doesn't serve — they arrive via the Imports tab (zip exports from the
+  # Search Console UI). Empty until the first import; the regex segments above
+  # are the heuristic view, this is Google's attribution.
+
+  - id: genai_trend
+    type: line_chart
+    label: Google-attributed AI impressions per day (imported)
+    query: >
+      SELECT to_char(g.date, 'YYYY-MM-DD') AS date,
+             SUM(g.impressions)::bigint AS impressions
+      FROM gsc_genai_daily g
+      JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled
+      GROUP BY g.date
+      ORDER BY g.date
+    x_key: date
+    y_key: impressions
+    x_label: Date
+    y_label: AI impressions
+    fallback_empty: true
+
+  - id: genai_vs_segment
+    type: table
+    label: Google's AI numbers vs the regex segment (last 90 imported days)
+    # Same days, two lenses: Google's attributed Generative AI totals next to
+    # the llm-high-confidence segment. Expect the segment to be smaller — it
+    # only sees queries Google names — and differently shaped.
+    query: >
+      WITH g AS (
+        SELECT g.date, SUM(g.impressions) AS google_ai_impr, SUM(g.clicks) AS google_ai_clicks
+        FROM gsc_genai_daily g
+        JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled
+        GROUP BY g.date
+      ), seg AS (
+        SELECT sd.date, SUM(sd.impressions) AS segment_impr
+        FROM gsc_segment_daily sd
+        JOIN gsc_segments sg ON sg.id = sd.segment_id AND sg.slug = 'llm-high-confidence'
+        JOIN gsc_sites s ON s.site_url = sd.site_url AND s.enabled
+        GROUP BY sd.date
+      )
+      SELECT to_char(g.date, 'YYYY-MM-DD') AS date,
+             g.google_ai_impr::bigint   AS google_ai_impressions,
+             g.google_ai_clicks::bigint AS google_ai_clicks,
+             COALESCE(seg.segment_impr, 0)::bigint AS llm_segment_impressions
+      FROM g
+      LEFT JOIN seg ON seg.date = g.date
+      ORDER BY g.date DESC
+      LIMIT 90
+    columns:
+      - { key: date,                    label: Date }
+      - { key: google_ai_impressions,  label: Google AI impr,  type: number }
+      - { key: google_ai_clicks,       label: Google AI clicks, type: number }
+      - { key: llm_segment_impressions, label: Regex segment impr, type: number }
+    fallback_empty: true
+
+  - id: genai_top_pages
+    type: table
+    label: Top pages in AI results (latest imported snapshot)
+    query: >
+      SELECT p.page,
+             p.clicks::bigint      AS clicks,
+             p.impressions::bigint AS impressions
+      FROM gsc_genai_pages p
+      JOIN gsc_sites s ON s.site_url = p.site_url AND s.enabled
+      WHERE p.snapshot_date = (SELECT MAX(snapshot_date) FROM gsc_genai_pages)
+      ORDER BY p.impressions DESC
+      LIMIT 20
+    columns:
+      - { key: page,        label: Page }
+      - { key: clicks,      label: Clicks,      type: number }
+      - { key: impressions, label: Impressions, type: number }
+    fallback_empty: true
+
+  # ── Search appearance ─────────────────────────────────────────────────────
+
+  - id: appearance_bar
+    type: bar_chart
+    label: Impressions by search appearance (28d)
+    query: >
+      SELECT a.appearance AS x, SUM(a.impressions)::bigint AS y
+      FROM gsc_appearance_daily a
+      JOIN gsc_sites s ON s.site_url = a.site_url AND s.enabled
+      WHERE a.date > CURRENT_DATE - 28
+      GROUP BY a.appearance
+      ORDER BY y DESC
+      LIMIT 12
+    x_key: x
+    y_key: y
+    x_label: Appearance
+    y_label: Impressions
+    fallback_empty: true
+
+  - id: appearance_table
+    type: table
+    label: Search appearance types (28d)
+    query: >
+      SELECT a.appearance AS appearance,
+             SUM(a.impressions)::bigint AS impressions,
+             SUM(a.clicks)::bigint AS clicks,
+             ROUND(100.0 * SUM(a.clicks) / NULLIF(SUM(a.impressions), 0), 2) AS ctr_pct,
+             ROUND(SUM(a.position * a.impressions)::numeric
+                   / NULLIF(SUM(a.impressions), 0), 1) AS avg_position
+      FROM gsc_appearance_daily a
+      JOIN gsc_sites s ON s.site_url = a.site_url AND s.enabled
+      WHERE a.date > CURRENT_DATE - 28
+      GROUP BY a.appearance
+      ORDER BY impressions DESC
+    columns:
+      - { key: appearance,   label: Appearance }
+      - { key: impressions,  label: Impressions, type: number }
+      - { key: clicks,       label: Clicks,      type: number }
+      - { key: ctr_pct,      label: "CTR %",     type: number }
+      - { key: avg_position, label: Avg pos,     type: number }
+    fallback_empty: true
+
+
+  # ── Visual search trend ───────────────────────────────────────────────────
+
+  - id: multimodal_trend
+    type: line_chart
+    label: Visual search impressions per day (90d)
+    query: >
+      SELECT to_char(m.date, 'YYYY-MM-DD') AS date,
+             SUM(m.impressions)::bigint AS impressions
+      FROM gsc_multimodal_daily m
+      JOIN gsc_sites s ON s.site_url = m.site_url AND s.enabled
+      WHERE m.date > CURRENT_DATE - 90
+      GROUP BY m.date
+      ORDER BY m.date
+    x_key: date
+    y_key: impressions
+    x_label: Date
+    y_label: Impressions
+    fallback_empty: true
+
+
+  # ── Google's branded split vs this plugin's ───────────────────────────────
+
+  - id: branded_compare
+    type: table
+    label: Branded share — Google's classification vs this plugin's regex (28d)
+    # Google only classifies top-level properties with enough volume; a row of
+    # zeros in the Google columns means "not classified", not "no traffic".
+    query: >
+      WITH g AS (
+        SELECT b.site_url,
+               SUM(b.clicks) FILTER (WHERE b.classification = 'BRANDED')     AS g_branded,
+               SUM(b.clicks) FILTER (WHERE b.classification = 'NON_BRANDED') AS g_non_branded
+        FROM gsc_branded_daily b
+        WHERE b.date > CURRENT_DATE - 28
+        GROUP BY b.site_url
+      ), r AS (
+        SELECT q.site_url,
+               SUM(q.clicks) FILTER (WHERE q.is_branded)     AS r_branded,
+               SUM(q.clicks) FILTER (WHERE NOT q.is_branded) AS r_non_branded
+        FROM gsc_query_daily q
+        WHERE q.date > CURRENT_DATE - 28
+        GROUP BY q.site_url
+      )
+      SELECT s.site_url AS website,
+             COALESCE(g.g_branded, 0)::bigint       AS google_branded,
+             COALESCE(g.g_non_branded, 0)::bigint   AS google_non_branded,
+             ROUND(100.0 * g.g_branded
+                   / NULLIF(g.g_branded + g.g_non_branded, 0), 1) AS google_branded_pct,
+             COALESCE(r.r_branded, 0)::bigint       AS regex_branded,
+             COALESCE(r.r_non_branded, 0)::bigint   AS regex_non_branded,
+             ROUND(100.0 * r.r_branded
+                   / NULLIF(r.r_branded + r.r_non_branded, 0), 1) AS regex_branded_pct
+      FROM gsc_sites s
+      LEFT JOIN g ON g.site_url = s.site_url
+      LEFT JOIN r ON r.site_url = s.site_url
+      WHERE s.enabled
+      ORDER BY COALESCE(g.g_branded, 0) + COALESCE(g.g_non_branded, 0) DESC, s.site_url
+    columns:
+      - { key: website,             label: Website }
+      - { key: google_branded,      label: "Google: branded",     type: number }
+      - { key: google_non_branded,  label: "Google: non-branded", type: number }
+      - { key: google_branded_pct,  label: "Google %",            type: number }
+      - { key: regex_branded,       label: "Regex: branded",      type: number }
+      - { key: regex_non_branded,   label: "Regex: non-branded",  type: number }
+      - { key: regex_branded_pct,   label: "Regex %",             type: number }
+    fallback_empty: true
+
+
+  # ── Hourly ────────────────────────────────────────────────────────────────
+  # Google serves hourly data on Pacific-time wall clocks; both panels say so
+  # rather than silently mixing timezones.
+
+  - id: hourly_recent
+    type: line_chart
+    label: Impressions per hour — last 72h (Pacific time)
+    query: >
+      SELECT to_char(h.hour_ts AT TIME ZONE 'America/Los_Angeles',
+                     'MM-DD HH24:00') AS hour,
+             SUM(h.impressions)::bigint AS impressions
+      FROM gsc_hourly h
+      JOIN gsc_sites s ON s.site_url = h.site_url AND s.enabled
+      WHERE h.hour_ts > now() - interval '72 hours'
+      GROUP BY h.hour_ts
+      ORDER BY h.hour_ts
+    x_key: hour
+    y_key: impressions
+    x_label: Hour (PT)
+    y_label: Impressions
+    fallback_empty: true
+
+  - id: hourly_by_hour_of_day
+    type: bar_chart
+    label: Clicks by hour of day — accumulated history (Pacific time)
+    query: >
+      SELECT to_char(h.hour_ts AT TIME ZONE 'America/Los_Angeles', 'HH24') AS x,
+             SUM(h.clicks)::bigint AS y
+      FROM gsc_hourly h
+      JOIN gsc_sites s ON s.site_url = h.site_url AND s.enabled
+      GROUP BY 1
+      ORDER BY 1
+    x_key: x
+    y_key: y
+    x_label: Hour of day (PT)
+    y_label: Clicks
+    fallback_empty: true

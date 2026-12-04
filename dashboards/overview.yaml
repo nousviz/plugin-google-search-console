@@ -1,0 +1,192 @@
+# dashboards/overview.yaml — Google Search Console Overview.
+#
+# One custom widget at the top (GscOverview, v0.7.0), then declarative tables.
+# Plugin-shipped React bundles only load after the operator clicks "Trust this
+# plugin"; until then the widget is a placeholder and the tables below still
+# render from SQL alone, so the By website table carries the numbers either
+# way.
+#
+# Every panel joins gsc_sites and filters on `enabled`, so the Overview shows
+# the properties you're currently tracking. Disabling a property hides it here
+# without deleting its history (re-enable and it reappears).
+#
+# Headline numbers come from gsc_daily — Google's own property-level totals.
+# Never sum a breakdown table to get them. Measured against live properties:
+# summing gsc_query_daily gave 27 clicks where the property total was 102
+# (Search Console withholds rare queries to protect user privacy), while
+# gsc_page_daily gave 103 against the same 102 (page rows use a different
+# aggregation and can land either side). The breakdowns answer "which query,
+# which page"; gsc_daily answers "how much".
+#
+# Reference: nousviz-plugin-authoring docs/04-dashboards-declarative.md
+
+title: Search Console Overview
+db_engine: postgres
+refresh_seconds: 300
+
+panels:
+
+  # ── The page's own widget ─────────────────────────────────────────────────
+  # History held, reports to upload, headline numbers with one chart, notes on
+  # Google's counting changes, brand split, named share, where the clicks come
+  # from (a world map), the top searches each with a line of its clicks, and
+  # the pages that moved.
+  # It replaced the eight stat tiles, the website picker and five line charts
+  # in v0.7.0. In v0.15.0 it took over the country chart and the table of top
+  # queries, so both follow its website and period pickers; the bar charts of
+  # clicks by property (the By website table already has them) and by device
+  # were removed. Before the operator trusts the plugin's widgets it shows a
+  # placeholder; the tables below still carry the numbers.
+  - id: overview
+    type: custom
+    component: GscOverview
+    config:
+      endpoint: "/api/plugins/google-search-console/overview"
+      sites_endpoint: "/api/plugins/google-search-console/explore/filters"
+      imports_href: "/plugin/google-search-console/imports"
+      properties_href: "/plugin/google-search-console/properties"
+      settings_href: "/plugin/google-search-console/settings"
+
+  - id: by_website
+    type: table
+    label: By website (28d)
+    query: >
+      WITH d AS (
+        SELECT d.site_url,
+               SUM(d.clicks) FILTER (WHERE d.date > CURRENT_DATE - 28) AS clicks,
+               SUM(d.clicks) FILTER (WHERE d.date <= CURRENT_DATE - 28) AS clicks_prior,
+               SUM(d.impressions) FILTER (WHERE d.date > CURRENT_DATE - 28) AS impressions,
+               SUM(d.position * d.impressions) FILTER (WHERE d.date > CURRENT_DATE - 28)
+                 / NULLIF(SUM(d.impressions) FILTER (WHERE d.date > CURRENT_DATE - 28), 0)
+                 AS position
+        FROM gsc_daily d
+        WHERE d.date > CURRENT_DATE - 56
+        GROUP BY d.site_url
+      ), q AS (
+        SELECT q.site_url,
+               SUM(q.clicks) FILTER (WHERE q.is_branded)     AS branded,
+               SUM(q.clicks) FILTER (WHERE NOT q.is_branded) AS non_branded
+        FROM gsc_query_daily q
+        WHERE q.date > CURRENT_DATE - 28
+        GROUP BY q.site_url
+      ), latest AS (
+        SELECT site_url, MAX(date) AS last_day FROM gsc_daily GROUP BY site_url
+      )
+      SELECT s.site_url AS website,
+             COALESCE(d.clicks, 0)::bigint AS clicks,
+             ROUND(100.0 * (d.clicks - d.clicks_prior) / NULLIF(d.clicks_prior, 0), 1)
+               AS change_pct,
+             COALESCE(d.impressions, 0)::bigint AS impressions,
+             ROUND(100.0 * d.clicks / NULLIF(d.impressions, 0), 2) AS ctr_pct,
+             ROUND(d.position::numeric, 1) AS avg_position,
+             COALESCE(q.non_branded, 0)::bigint AS non_branded,
+             COALESCE(q.branded, 0)::bigint AS branded,
+             GREATEST(COALESCE(d.clicks, 0) - COALESCE(q.branded, 0)
+                      - COALESCE(q.non_branded, 0), 0)::bigint AS unattributed,
+             ROUND(100.0 * q.branded / NULLIF(q.branded + q.non_branded, 0), 1)
+               AS branded_pct,
+             COALESCE(to_char(latest.last_day, 'YYYY-MM-DD'), 'never synced') AS data_to
+      FROM gsc_sites s
+      LEFT JOIN d      ON d.site_url = s.site_url
+      LEFT JOIN q      ON q.site_url = s.site_url
+      LEFT JOIN latest ON latest.site_url = s.site_url
+      WHERE s.enabled
+      ORDER BY COALESCE(d.clicks, 0) DESC, s.site_url
+    columns:
+      - { key: website,      label: Website }
+      - { key: clicks,       label: Clicks,             type: number }
+      - { key: change_pct,   label: "vs prior 28d %",   type: number }
+      - { key: impressions,  label: Impressions,        type: number }
+      - { key: ctr_pct,      label: "CTR %",            type: number }
+      - { key: avg_position, label: Avg pos,            type: number }
+      - { key: non_branded,  label: Non-branded,        type: number }
+      - { key: branded,      label: Branded,            type: number }
+      - { key: unattributed, label: Unattributed,       type: number }
+      - { key: branded_pct,  label: "Branded %",        type: number }
+      - { key: data_to,      label: Data to }
+    fallback_empty: true
+
+  # ── Tables ────────────────────────────────────────────────────────────────
+  # Declarative tables are fixed lists — no sort, no search, no paging
+  # (appendix-gotchas.md G-17). These are deliberately short top-N views; the
+  # Explorer tab is where you go to interrogate the full set.
+
+  - id: top_pages
+    type: table
+    label: Top landing pages (28d)
+    query: >
+      SELECT p.page AS page,
+             SUM(p.clicks)::bigint AS clicks,
+             SUM(p.impressions)::bigint AS impressions,
+             ROUND(100.0 * SUM(p.clicks) / NULLIF(SUM(p.impressions), 0), 2) AS ctr_pct,
+             ROUND(SUM(p.position * p.impressions)::numeric
+                   / NULLIF(SUM(p.impressions), 0), 1) AS avg_position
+      FROM gsc_page_daily p
+      JOIN gsc_sites s ON s.site_url = p.site_url AND s.enabled
+      WHERE p.date > CURRENT_DATE - 28
+      GROUP BY p.page
+      ORDER BY clicks DESC
+      LIMIT 25
+    columns:
+      - { key: page,         label: Page }
+      - { key: clicks,       label: Clicks,      type: number }
+      - { key: impressions,  label: Impressions, type: number }
+      - { key: ctr_pct,      label: "CTR %",     type: number }
+      - { key: avg_position, label: Avg pos,     type: number }
+    fallback_empty: true
+
+  - id: striking_distance
+    type: table
+    label: Striking distance — ranking 4-20 with real impressions (28d)
+    # The classic SEO shortlist: queries already visible to Google's users but
+    # below the fold. A one- or two-position gain on these buys more traffic
+    # than anything else on the site. Ordered by impressions, not clicks —
+    # unrealised demand is the point.
+    query: >
+      SELECT q.query AS query,
+             SUM(q.impressions)::bigint AS impressions,
+             SUM(q.clicks)::bigint AS clicks,
+             ROUND(SUM(q.position * q.impressions)::numeric
+                   / NULLIF(SUM(q.impressions), 0), 1) AS avg_position,
+             ROUND(100.0 * SUM(q.clicks) / NULLIF(SUM(q.impressions), 0), 2) AS ctr_pct
+      FROM gsc_query_daily q
+      JOIN gsc_sites s ON s.site_url = q.site_url AND s.enabled
+      WHERE q.date > CURRENT_DATE - 28
+      GROUP BY q.query
+      HAVING SUM(q.impressions) >= 100
+         AND SUM(q.position * q.impressions) / NULLIF(SUM(q.impressions), 0)
+             BETWEEN 4 AND 20
+      ORDER BY impressions DESC
+      LIMIT 30
+    columns:
+      - { key: query,        label: Query }
+      - { key: impressions,  label: Impressions, type: number }
+      - { key: clicks,       label: Clicks,      type: number }
+      - { key: avg_position, label: Avg pos,     type: number }
+      - { key: ctr_pct,      label: "CTR %",     type: number }
+    fallback_empty: true
+
+  - id: recent_syncs
+    type: table
+    label: Recent sync runs
+    live: true
+    refresh_seconds: 15
+    query: >
+      SELECT to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS started,
+             status,
+             COALESCE((details->>'rows_synced')::bigint, 0) AS rows,
+             COALESCE((details->>'properties_synced')::int, 0) AS properties,
+             COALESCE(duration_ms, 0) AS duration_ms,
+             source
+      FROM job_runs
+      WHERE job_id = 'sync:google-search-console'
+      ORDER BY started_at DESC
+      LIMIT 10
+    columns:
+      - { key: started,     label: "Started (UTC)" }
+      - { key: status,      label: Status }
+      - { key: rows,        label: Rows,          type: number }
+      - { key: properties,  label: Properties,    type: number }
+      - { key: duration_ms, label: "Duration (ms)", type: number }
+      - { key: source,      label: Source }
+    fallback_empty: true

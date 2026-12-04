@@ -1,0 +1,37 @@
+# dashboards/onboarding.yaml — tell the plugin about the website (v0.10.0).
+#
+# One custom widget, which draws whatever onboarding.yaml declares. Answering
+# is a write, which declarative panels cannot do.
+#
+# The table below it is plain SQL, so what has been answered is visible
+# before the operator has trusted the plugin's widgets.
+
+title: Search Console Onboarding
+db_engine: postgres
+refresh_seconds: 300
+
+panels:
+  - id: gsc_onboarding
+    type: custom
+    component: GscOnboarding
+    config:
+      endpoint: "/api/plugins/google-search-console/onboarding"
+
+  - id: onboarding_answered
+    type: table
+    label: Answered so far
+    query: >
+      SELECT o.site_url AS property,
+             COUNT(*)::int AS questions_answered,
+             string_agg(o.question_id, ', ' ORDER BY o.question_id) AS which,
+             to_char(MAX(o.updated_at), 'YYYY-MM-DD') AS last_changed
+      FROM gsc_onboarding o
+      JOIN gsc_sites s ON s.site_url = o.site_url AND s.enabled
+      GROUP BY o.site_url
+      ORDER BY o.site_url
+    columns:
+      - { key: property,           label: Property }
+      - { key: questions_answered, label: Answered, type: number }
+      - { key: which,              label: Which }
+      - { key: last_changed,       label: Last changed }
+    fallback_empty: true

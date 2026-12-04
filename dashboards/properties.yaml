@@ -1,0 +1,70 @@
+# dashboards/properties.yaml — property manager.
+#
+# Custom widget: the operator toggles which Search Console properties sync,
+# which is a write, and declarative panels are read-only.
+#
+# The recent-runs table below it is plain SQL — it needs no interaction, and
+# keeping it declarative means it still renders before the operator has
+# trusted the plugin's frontend bundles.
+
+title: Search Console Properties
+db_engine: postgres
+refresh_seconds: 60
+
+panels:
+  - id: gsc_properties
+    type: custom
+    component: GscProperties
+    config:
+      endpoint: "/api/plugins/google-search-console/properties"
+      toggle_endpoint: "/api/plugins/google-search-console/properties/toggle"
+      brand_endpoint: "/api/plugins/google-search-console/properties/brand"
+
+  - id: property_coverage
+    type: table
+    label: Stored history per property
+    query: >
+      SELECT d.property, d.days_stored, d.first_day, d.last_day,
+             CASE
+               WHEN h.done OR h.floor <= w.oldest OR h.days_left = 0 THEN 'Complete'
+               WHEN h.cursor IS NOT NULL THEN 'Fetching older days'
+               ELSE 'Not started'
+             END AS history,
+             CASE
+               WHEN h.done OR h.floor <= w.oldest THEN 0
+               ELSE h.days_left
+             END AS older_days_left,
+             d.clicks_all_time, d.impressions_all_time
+      FROM (
+        SELECT site_url AS property,
+               COUNT(*)::int AS days_stored,
+               MIN(date) AS first_date,
+               to_char(MIN(date), 'YYYY-MM-DD') AS first_day,
+               to_char(MAX(date), 'YYYY-MM-DD') AS last_day,
+               SUM(clicks)::bigint AS clicks_all_time,
+               SUM(impressions)::bigint AS impressions_all_time
+        FROM gsc_daily
+        GROUP BY site_url
+      ) d
+      CROSS JOIN (SELECT (CURRENT_DATE - INTERVAL '16 months')::date AS oldest) w
+      LEFT JOIN gsc_sync_state st ON st.key = 'site:' || d.property
+      CROSS JOIN LATERAL (
+        SELECT COALESCE((st.value->'history'->>'done')::boolean, false) AS done,
+               (st.value->'history'->>'cursor')::date AS cursor,
+               COALESCE((st.value->'history'->>'floor')::date, d.first_date) AS floor,
+               GREATEST(0,
+                 COALESCE((st.value->'history'->>'floor')::date, d.first_date)
+                 - GREATEST(COALESCE((st.value->'history'->>'cursor')::date, w.oldest), w.oldest)
+               )::int AS days_left
+      ) h
+      ORDER BY d.clicks_all_time DESC
+    columns:
+      - { key: property,             label: Property }
+      - { key: days_stored,          label: Days stored,   type: number }
+      - { key: first_day,            label: From }
+      - { key: last_day,             label: To }
+      - { key: history,              label: History }
+      - { key: older_days_left,      label: Older days left, type: number }
+      - { key: clicks_all_time,      label: Clicks,        type: number }
+      - { key: impressions_all_time, label: Impressions,   type: number }
+    fallback_empty: true

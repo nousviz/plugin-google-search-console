@@ -1,0 +1,677 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# plugin.yaml — google-search-console
+#
+# Pulls Google Search Console performance data into Postgres via a service
+# account, at four separate rollup grains (see storage/migrations/001_*.sql
+# for why the grains are separate rather than one cross-product table).
+#
+# Reference: nousviz-plugin-authoring docs/02-plugin-contract.md
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: google-search-console
+display_name: Google Search Console
+version: 0.16.1
+description: >
+  Search Console performance data in NousViz. Drop in a Google service-account
+  key and the plugin discovers every property that account can read, then syncs
+  clicks, impressions, CTR and average position nightly — as daily totals and
+  broken down by query, landing page, device and country. Spots AI/LLM-style
+  search traffic with regex query segments, tracks visual search (Lens /
+  Circle to Search), search appearance types, Google's own branded split, and
+  accumulates hourly history Google discards. Includes a striking-distance
+  report for queries ranking 4-20.
+
+license: MIT
+icon: search
+category: analytics
+tags: [seo, google, search-console, rankings, organic-traffic, analytics]
+visibility: fully_private
+
+publisher:
+  slug: statsdrone
+  name: StatsDrone
+
+repository: https://github.com/nousviz/plugin-google-search-console.git
+
+
+# Long description (Markdown) ─────────────────────────────────────────────────
+
+long_description: |
+  ## What this plugin does
+
+  Syncs [Google Search Console](https://search.google.com/search-console)
+  performance data into NousViz's Postgres on a nightly schedule, then renders
+  it as an Overview dashboard, an interactive Explorer, and a Properties
+  manager.
+
+  Data is stored at four grains per property:
+
+  | Table | One row per | Typical volume |
+  |---|---|---|
+  | `gsc_daily` | property × day | 1/day/property |
+  | `gsc_query_daily` | property × day × search query | 1-3k/day/property |
+  | `gsc_page_daily` | property × day × landing page | 0.5-1k/day/property |
+  | `gsc_dim_daily` | property × day × device × country | ~300/day/property |
+  | `gsc_appearance_daily` | property × day × search appearance | ~5/day/property |
+  | `gsc_branded_daily` | property × day × Google's branded split | 2/day/property |
+  | `gsc_multimodal_daily` | property × day (visual search totals) | 1/day/property |
+  | `gsc_hourly` | property × hour (accumulated permanently) | 24/day/property |
+  | `gsc_segment_daily` | property × day × query segment | ~6/day/property |
+
+  The **AI & Surfaces** tab opens with a page that sets Google's own AI
+  figures (from the report you import) against all search, groups the
+  searches that read like prompts, and says what Google's AI is doing to
+  each page. Below it, the query data as an AI-visibility lens:
+  built-in regex segments spot LLM-style searches (full-sentence questions,
+  "can you recommend…", 8+ word conversational queries) and trend them over
+  time — including the tell-tale high-impressions / near-zero-clicks pattern
+  of being read by AI assistants rather than clicked by people. Note Google's
+  Search Console *Generative AI* report is not available through the API, so
+  this is the closest view the API allows; segments are heuristics, not
+  Google-attributed AI traffic.
+
+  ## Connect your data
+
+  Five steps, about ten minutes, done once. The Overview tab shows the same
+  steps on a new install and ticks each one as it is done.
+
+  1. **Create a key in Google Cloud.** Google calls it a service account: a
+     login made for this plugin alone, which can only read. In
+     [Google Cloud Console](https://console.cloud.google.com/) pick or create
+     a project, enable the *Google Search Console API*, create a service
+     account (no roles needed), then open it → Keys → Add key → Create new
+     key → JSON. A `.json` file downloads.
+  2. **Give the key to the plugin.** Settings tab → drop the file on *Service
+     account JSON key* → Save.
+  3. **Let it read your websites.** In
+     [Search Console](https://search.google.com/search-console), for each
+     website: Settings → Users and permissions → Add user → paste the key's
+     address (the Overview shows it with a Copy button; it is `client_email`
+     in the file) → **Restricted**. Then click **Test connection** on the
+     Settings tab; it says how many websites it can see.
+  4. **Choose which websites to sync** on the Properties tab.
+  5. **Run the first sync**: click **Run sync**, or wait for the nightly one.
+     The first run fetches `Backfill days` of recent history (90 by default),
+     10 to 15 minutes per website, then starts on the rest of the 16 months
+     Google keeps, oldest day first. The Properties tab shows what is left.
+
+  ## Notes
+
+  - Search Console finalises data about **two days** in arrears. Every sync
+    re-fetches the last few days to pick up late-arriving rows.
+  - The service-account key is stored in NousViz's encrypted credentials table.
+    It is never written to `.env` and never rendered in the UI.
+
+
+# Infrastructure requirements ─────────────────────────────────────────────────
+
+requires:
+  postgres: true
+  postgres_version: "14"
+
+
+# Connections ─────────────────────────────────────────────────────────────────
+# One secret (the whole service-account JSON) plus four non-secret volume /
+# behaviour controls. The JSON key is `secret: true` — without it the value
+# would be mirrored plaintext into /opt/nousviz/.env and rendered unmasked in
+# the Settings UI (docs/09-security.md Rule 1, appendix-gotchas.md G-28).
+
+connections:
+  - name: google_service_account
+    type: service_account
+    required: true
+    label: Google Search Console
+    description: >
+      A key that lets this plugin read your Search Console data, and nothing
+      else. Google calls it a service account. The Overview tab walks through
+      the five steps: create the key in Google Cloud, save it here, add its
+      address as a Restricted (read-only) user on each website in Search
+      Console, choose the websites, run the first sync.
+    fields:
+      - name: service_account_json
+        label: Service account JSON key
+        type: file
+        accept: ".json"
+        required: true
+        secret: true
+        description: >
+          Drop the .json file Google Cloud gave you here (Service accounts →
+          your account → Keys → Add key → Create new key → JSON), or paste its
+          contents, then Save. It must be the whole file. Stored encrypted;
+          never written to disk in plaintext and never shown again.
+
+      - name: impersonate_email
+        label: Impersonate user (optional)
+        type: text
+        required: false
+        description: >
+          Google Workspace only. Enter a Workspace user's email address and the
+          service account will act as that user, inheriting every Search Console
+          property they can see — instead of you granting the service account
+          access to each property one at a time. Requires a Workspace admin to
+          authorise this key first: Admin console → Security → Access and data
+          control → API controls → Domain-wide delegation → Add new, using the
+          numeric client_id from your JSON key and the scope
+          https://www.googleapis.com/auth/webmasters.readonly. Leave empty to
+          use only the properties the service account was granted directly.
+
+      - name: backfill_days
+        label: Backfill days (first sync)
+        type: number
+        required: false
+        default: 90
+        description: >
+          How much recent history a newly enabled property gets first, so its
+          dashboards fill within minutes. With Full history on, the older days
+          Google still holds follow automatically.
+
+      - name: full_history
+        label: Full history
+        type: select
+        required: false
+        default: "yes"
+        options:
+          - { label: "Yes: keep everything Google still has (recommended)", value: "yes" }
+          - { label: "No: only the backfill window", value: "no" }
+        description: >
+          Search Console serves 16 months and drops the oldest day every
+          night. With this on, each sync also fetches the days older than what
+          is stored, oldest first, for up to an hour per run until nothing is
+          missing. The Properties tab shows how far it has got.
+
+      - name: lookback_days
+        label: Lookback days (every sync)
+        type: number
+        required: false
+        default: 3
+        description: >
+          Every sync re-fetches this many days before its watermark. Search
+          Console finalises data roughly two days late, so 3 is the safe
+          minimum. Re-fetching overwrites rather than duplicating.
+
+      - name: max_rows_per_day
+        label: Max rows per property per day
+        type: number
+        required: false
+        default: 5000
+        description: >
+          Cap on rows stored per property, per day, per breakdown. Search
+          Console returns rows in clicks-descending order, so the cap keeps
+          your best-performing queries and pages. Google's own per-request
+          ceiling is 25,000.
+
+      - name: data_state
+        label: Data state
+        type: select
+        required: false
+        default: final
+        options:
+          - { label: "Finalised only (recommended)", value: "final" }
+          - { label: "Include fresh (provisional) data", value: "all" }
+        description: >
+          "Finalised only" matches the numbers Search Console shows by default.
+          "Include fresh" adds the most recent day or two, which Google may
+          still revise.
+
+
+# Databases ───────────────────────────────────────────────────────────────────
+# Grant manifest AND catalog attribution. Every table any migration creates
+# must be listed here or reads fail with "permission denied for table ..."
+# (docs/02-plugin-contract.md "Purpose 1 / Purpose 2").
+
+databases:
+  postgres:
+    table_prefix: gsc_
+    tables:
+      - gsc_sites
+      - gsc_daily
+      - gsc_query_daily
+      - gsc_page_daily
+      - gsc_dim_daily
+      - gsc_sync_state
+      - gsc_hourly
+      - gsc_appearance_daily
+      - gsc_multimodal_daily
+      - gsc_branded_daily
+      - gsc_segments
+      - gsc_segment_daily
+      - gsc_genai_daily
+      - gsc_genai_pages
+      - gsc_crawl_daily
+      - gsc_coverage_daily
+      - gsc_links_latest
+      - gsc_imports
+      - gsc_changes
+      - gsc_onboarding
+      - gsc_query_page
+
+
+# Datasets ────────────────────────────────────────────────────────────────────
+# Table-level meaning, merged onto the catalog by core (and read by agents via
+# GET /api/plugins/{id}). Column-level meaning lives in semantics.yaml — keep
+# the two consistent. Fact tables carry a second paragraph of agent notes:
+# grain, what to sum, what never to average, which joins apply.
+
+datasets:
+  - name: gsc_sites
+    label: Properties
+    semantic_type: dimension
+    description: >-
+      One row per Search Console property the connected service account can
+      read: the property's Google name (sc-domain:… or URL prefix), the
+      operator's enabled switch, sync status, and the brand regex used to
+      classify branded queries. Join every fact table to it on site_url and
+      filter enabled.
+
+  - name: gsc_daily
+    label: Daily totals
+    semantic_type: fact
+    description: |-
+      Whole-property daily totals from Google web search: clicks,
+      impressions, CTR and average position, one row per property per day.
+      The authoritative traffic numbers — query/page breakdowns sum to less.
+
+      Grain: property × day. SUM clicks and impressions freely; recompute CTR
+      as SUM(clicks)/SUM(impressions) and weight position by impressions —
+      never average the stored ctr/position columns. Join gsc_sites on
+      site_url and filter enabled. The latest 1–2 days are provisional.
+
+  - name: gsc_query_daily
+    label: Queries per day
+    semantic_type: fact
+    description: |-
+      Per-query daily performance: what people (and, increasingly, AI
+      assistants) typed, with clicks, impressions, CTR, position, and the
+      plugin's regex-based is_branded flag. Google withholds rare queries, so
+      these rows cover only part of gsc_daily's totals.
+
+      Grain: property × day × query (query_hash in the key). SUM clicks and
+      impressions, recompute ratios; the shortfall vs gsc_daily is
+      "unattributed", never an error to reconcile away. Filter is_branded for
+      the brand split; match query with ~* against gsc_segments.pattern for
+      segment analysis. Join gsc_sites on site_url, filter enabled.
+
+  - name: gsc_page_daily
+    label: Pages per day
+    semantic_type: fact
+    description: |-
+      Per-landing-page daily performance: clicks, impressions, CTR and
+      position for each URL Google surfaced. Like queries, pages cover only
+      part of the property totals.
+
+      Grain: property × day × page (page_hash in the key). SUM clicks and
+      impressions, recompute ratios of sums. Join gsc_sites on site_url,
+      filter enabled.
+
+  - name: gsc_dim_daily
+    label: Device × country per day
+    semantic_type: fact
+    description: |-
+      Daily totals broken down by searcher device (DESKTOP/MOBILE/TABLET) and
+      country (lowercase ISO-3166-1 alpha-3), one row per combination.
+
+      Grain: property × day × device × country. Sum across BOTH dimensions
+      before comparing to gsc_daily; a single device slice is a partial
+      total. Recompute CTR as a ratio of sums. Join gsc_sites on site_url,
+      filter enabled.
+
+  - name: gsc_sync_state
+    label: Sync state
+    semantic_type: internal
+    description: >-
+      Per-property sync watermarks and cursors (key → JSONB value). Plugin
+      internals — not for analysis.
+
+  - name: gsc_hourly
+    label: Hourly totals
+    semantic_type: fact
+    description: |-
+      Hourly clicks/impressions/CTR/position per property, accumulated
+      permanently from Google's short rolling hourly window (which Google
+      then discards). History begins when v0.4.0 first synced.
+
+      Grain: property × hour. hour_ts is Pacific wall-clock time; convert
+      with AT TIME ZONE 'America/Los_Angeles' for hour-of-day charts. SUM
+      clicks/impressions; recompute ratios. Join gsc_sites on site_url,
+      filter enabled. Hourly figures are fresher but less final than daily.
+
+  - name: gsc_appearance_daily
+    label: Search appearance per day
+    semantic_type: fact
+    description: |-
+      Daily clicks/impressions per search-appearance type (review snippets,
+      product snippets, video, translated results, forums, …).
+
+      Grain: property × day × appearance. Appearances OVERLAP — one result
+      can carry several — so never sum across appearance values and compare
+      the total to gsc_daily; compare each appearance to itself over time
+      instead. Join gsc_sites on site_url, filter enabled.
+
+  - name: gsc_multimodal_daily
+    label: Visual search per day
+    semantic_type: fact
+    description: |-
+      Daily whole-property totals for visual search — Google Lens, Circle to
+      Search and image uploads (the API's webMultimodal search type).
+
+      Grain: property × day. A separate search universe: do NOT add to
+      gsc_daily (web). Positions here cluster near 1 because visual results
+      are few. Join gsc_sites on site_url, filter enabled.
+
+  - name: gsc_branded_daily
+    label: Google's branded split per day
+    semantic_type: fact
+    description: |-
+      Google's own BRANDED / NON_BRANDED daily totals (brandedClassification
+      dimension, data from 2026-02-21). Google computes it only for top-level
+      properties with sufficient volume.
+
+      Grain: property × day × classification. A property with no rows is
+      unclassified by Google, not zero-traffic — fall back to the regex split
+      (gsc_query_daily.is_branded) there, and compare the two where both
+      exist. SUM clicks/impressions; recompute ratios. Join gsc_sites on
+      site_url, filter enabled.
+
+  - name: gsc_segments
+    label: Query segments
+    semantic_type: dimension
+    description: >-
+      Named regex patterns that classify stored queries — six built-in
+      LLM-signal presets (slug llm-high-confidence is the headline) plus
+      operator-defined ones. Patterns are Postgres ~* dialect, validated and
+      run only by Postgres. Disabled segments are skipped everywhere.
+
+  - name: gsc_segment_daily
+    label: Segment rollups per day
+    semantic_type: fact
+    description: |-
+      Daily rollups per segment: distinct matching queries, their clicks and
+      their impressions, recomputed from gsc_query_daily after every sync and
+      on every pattern edit.
+
+      Grain: property × day × segment. One query can belong to many segments,
+      so segments overlap — never sum across segment_ids. clicks/impressions
+      SUM across days; queries is a DISTINCT count — MAX or AVG it, never
+      SUM. Inherits gsc_query_daily's limitation: covers only queries Google
+      names. Join gsc_segments on id for labels; join gsc_sites on site_url,
+      filter enabled.
+
+  - name: gsc_genai_daily
+    label: Google-attributed AI per day (imported)
+    semantic_type: fact
+    description: |-
+      Google's OWN Generative AI report numbers — daily AI Overviews / AI
+      Mode clicks, impressions and CTR. Not available in the API: rows arrive
+      only through the Imports tab (the report's zip export), so coverage is
+      whatever the operator has imported.
+
+      Grain: property × day. SUM clicks and impressions; recompute CTR as a
+      ratio of sums. The authoritative AI numbers — compare with the regex
+      segments (gsc_segment_daily), which are heuristics over named queries
+      and will differ. Missing days mean "not imported yet", not zero. Join
+      gsc_sites on site_url, filter enabled.
+
+  - name: gsc_genai_pages
+    label: AI top pages (imported snapshots)
+    semantic_type: fact
+    description: |-
+      Top pages from the Generative AI export's Pages sheet. The export
+      aggregates over its whole date range with no per-row dates, so rows are
+      snapshots keyed by the day they were imported.
+
+      Grain: property × snapshot_date × page. Compare snapshots over time;
+      NEVER sum across snapshot_dates (each snapshot already aggregates
+      months). Use the latest snapshot for "top pages now". Join gsc_sites on
+      site_url, filter enabled.
+
+  - name: gsc_crawl_daily
+    label: Crawl stats per day (imported)
+    semantic_type: fact
+    description: |-
+      Googlebot activity from the Crawl stats export: total crawl requests,
+      download bytes and average response time per day. The API has no crawl
+      data; rows arrive via the Imports tab.
+
+      Grain: property × day. SUM requests and bytes; AVERAGE response time
+      (it is already a daily mean — weight by requests for precision).
+      Missing days mean "not imported", not zero crawling. Join gsc_sites on
+      site_url, filter enabled.
+
+  - name: gsc_coverage_daily
+    label: Page indexing per day (imported)
+    semantic_type: fact
+    description: |-
+      Indexed vs not-indexed page counts from the Page indexing (Coverage)
+      export, plus the report's impressions line. API-less; imported.
+
+      Grain: property × day. These are LEVELS, not flows — chart them, don't
+      sum them across days. NULL counts mean Google left the cell blank
+      (early rows), not zero. Join gsc_sites on site_url, filter enabled.
+
+  - name: gsc_links_latest
+    label: Latest external links (imported)
+    semantic_type: fact
+    description: |-
+      One row per external linking page from the Latest links export, with
+      the date Google last crawled it. Re-imports keep the newest crawl date
+      per page.
+
+      Grain: property × linking page (a snapshot of Google's latest-links
+      list, not a time series). COUNT rows for link totals; use last_crawled
+      recency as the freshness signal. Join gsc_sites on site_url, filter
+      enabled.
+
+  - name: gsc_imports
+    label: Import log
+    semantic_type: internal
+    description: >-
+      One row per file imported through the Imports tab: report kind,
+      filename, rows written and the date range the rows covered. Operational
+      audit trail — not for traffic analysis.
+  - name: gsc_changes
+    label: Logged changes
+    semantic_type: dimension
+    description: >-
+      What the operator changed on a page and when: one row per change logged
+      on the Changes tab, with the page, the date, the kind of change (title,
+      content, images, links, schema, other) and a note. Context only the
+      operator can supply. To judge a change, compare gsc_page_daily for the
+      same site_url and page_hash over the 28 days before changed_on with the
+      28 days from it; never read a result out of this table, which stores
+      none.
+  - name: gsc_query_page
+    label: Each search with its page (last 90 days)
+    semantic_type: fact
+    description: |-
+      Which page Google showed for which search: one row per search per page
+      for the last 90 days, already added up by Google. The only table that
+      ties a search to a page. It feeds supporting topics on the
+      Opportunities tab and competing pages on the Changes tab.
+
+      Grain: website x search x page, for ONE window. There is no date
+      column: window_start and window_end say which days the figures cover
+      and are the same on every row of a website. The rows are replaced in
+      full on every sync, so this is the current window, never a history;
+      for anything over time use gsc_query_daily and gsc_page_daily. At most
+      50,000 rows per website, the most clicked; on a very large site the
+      low-click pairs are missing. Add addresses that differ only after a #
+      together with split_part(page, '#', 1), or a page counts against
+      itself. Clicks summed over a search's pages can be less than
+      gsc_query_daily's for the same days, never more. Join gsc_sites on
+      site_url.
+  - name: gsc_onboarding
+    label: Onboarding answers
+    semantic_type: dimension
+    description: >-
+      What the owner told the plugin about each website: one row per website
+      per onboarding question, the answer held as JSON. Covers what the site
+      is for, how it earns, the goal for search, the money pages, the
+      countries that matter, dated events and competitors. The questions and
+      the shape of each answer are declared in onboarding.yaml. Read this
+      before interpreting any change in the numbers, or load the assembled
+      text from GET /api/plugins/google-search-console/onboarding/brief.
+      Competitors are stored for reference only; this plugin holds no data
+      about other sites.
+
+
+# Navigation ──────────────────────────────────────────────────────────────────
+# Icons are PascalCase Lucide names (matches the host's Sidebar ICON_MAP).
+
+navigation:
+  - label: Overview
+    href: /plugin/google-search-console/overview
+    icon: TrendingUp
+  - label: Opportunities
+    href: /plugin/google-search-console/opportunities
+    icon: Zap
+  - label: Changes
+    href: /plugin/google-search-console/changes
+    icon: Activity
+  - label: Onboarding
+    href: /plugin/google-search-console/onboarding
+    icon: Users
+  - label: AI & Surfaces
+    href: /plugin/google-search-console/ai
+    icon: Sparkles
+  - label: Explorer
+    href: /plugin/google-search-console/explorer
+    icon: Search
+  - label: Properties
+    href: /plugin/google-search-console/properties
+    icon: Globe
+  - label: Imports
+    href: /plugin/google-search-console/imports
+    icon: Upload
+
+
+# Dashboards ──────────────────────────────────────────────────────────────────
+
+dashboards:
+  - name: overview
+    label: Overview
+    file: dashboards/overview.yaml
+  - name: opportunities
+    label: Opportunities
+    file: dashboards/opportunities.yaml
+  - name: changes
+    label: Changes
+    file: dashboards/changes.yaml
+  - name: onboarding
+    label: Onboarding
+    file: dashboards/onboarding.yaml
+  - name: ai
+    label: AI & Surfaces
+    file: dashboards/ai.yaml
+  - name: explorer
+    label: Explorer
+    file: dashboards/explorer.yaml
+  - name: properties
+    label: Properties
+    file: dashboards/properties.yaml
+  - name: imports
+    label: Imports
+    file: dashboards/imports.yaml
+
+
+# Sync ────────────────────────────────────────────────────────────────────────
+# 03:40 UTC daily. Search Console data lands in arrears, so there's nothing to
+# gain from syncing more often; the off-the-hour minute avoids the thundering
+# herd of every plugin scheduled at :00.
+#
+# supports_incremental is false on purpose: the sync keeps its own per-property
+# watermarks in gsc_sync_state (one property can be enabled long after another),
+# which is finer-grained than core's single "last successful run" timestamp.
+
+sync:
+  script: src/google_search_console_sync.py
+  schedule: "40 3 * * *"
+  supports_incremental: false
+  execution_mode: async
+  concurrency_policy: skip_if_running
+  timeout_seconds: 5400
+
+
+# Lifecycle hooks ─────────────────────────────────────────────────────────────
+
+hooks:
+  on_credentials_saved:   hooks.lifecycle:on_credentials_saved
+  on_first_run_success:   hooks.lifecycle:on_first_run_success
+
+
+# Declarative actions ─────────────────────────────────────────────────────────
+
+actions:
+  - id: test_connection
+    label: Test connection
+    slot: settings_tab_footer
+    style: secondary
+    icon: check-circle
+    endpoint: POST /api/plugins/google-search-console/test-connection
+    disabled_when: no_credentials
+
+  - id: refresh_properties
+    label: Refresh properties
+    slot: settings_tab_footer
+    style: secondary
+    icon: refresh-cw
+    endpoint: POST /api/plugins/google-search-console/properties/refresh
+    disabled_when: no_credentials
+
+  - id: run_sync
+    label: Run sync
+    slot: settings_tab_footer
+    style: primary
+    icon: download
+    endpoint: POST /api/plugins/google-search-console/sync-now
+    confirm: >
+      Run a sync now? The first run backfills history for every enabled
+      property and can take several minutes.
+    disabled_when: sync_in_progress
+
+
+# Setup checklist ─────────────────────────────────────────────────────────────
+
+setup_checklist:
+  show_until: all_done
+  items:
+    - id: save_credentials
+      label: Save your Google key (the .json file from Google Cloud) below
+      done_if: credentials_saved
+    - id: test_connection
+      label: Click "Test connection" to see which websites the key can read
+      done_if: last_test_success
+    - id: first_sync
+      label: Click "Run sync" for the first sync (10 to 15 minutes per website)
+      done_if: first_sync_success
+    - id: schedule_live
+      label: Confirm the nightly sync is scheduled
+      done_if: schedule_active
+
+
+# Frontend components ─────────────────────────────────────────────────────────
+# Built with widget/build.sh (alias + external for react and react/jsx-runtime,
+# canonical for core v0.9.4.7+). dist/*.js is committed — operators install by
+# git clone and core serves the prebuilt bundle.
+
+frontend:
+  # Required by core ≥v0.9.5.9 when components are declared (kit B96):
+  # untrusted bundles need operator consent before they execute.
+  trusted: false
+  needs_consent: true
+  components:
+    - name: GscExplorer
+      path: widget/dist/GscExplorer.js
+    - name: GscProperties
+      path: widget/dist/GscProperties.js
+    - name: GscOverview
+      path: widget/dist/GscOverview.js
+    - name: GscOpportunities
+      path: widget/dist/GscOpportunities.js
+    - name: GscChanges
+      path: widget/dist/GscChanges.js
+    - name: GscOnboarding
+      path: widget/dist/GscOnboarding.js
+    - name: GscImports
+      path: widget/dist/GscImports.js
+    - name: GscAi
+      path: widget/dist/GscAi.js
