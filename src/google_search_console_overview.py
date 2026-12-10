@@ -59,7 +59,9 @@ DATASETS: tuple[tuple[str, str], ...] = (
 
 # Reports Google does not offer through its API. They reach the plugin only
 # when the operator downloads them from Search Console and drops them on the
-# Imports tab. `stale_after` follows the cadence the README recommends:
+# Imports tab. The first, Generative AI, has been in the API since 2026-12-09
+# (v0.17.0): uploads_block leaves it out once the sync has fetched any day of
+# it for the selection, so nobody is asked for a file they no longer need. `stale_after` follows the cadence the README recommends:
 # monthly for the first three, quarterly for links.
 UPLOADS: tuple[dict[str, Any], ...] = (
     {
@@ -270,8 +272,17 @@ def history_block(cur: Any, site_url: str | None, today: dt.date) -> dict[str, A
 
 
 def uploads_block(cur: Any, site_url: str | None, today: dt.date) -> list[dict[str, Any]]:
-    """The four reports that only arrive by upload, and how fresh each is."""
+    """The reports that only arrive by upload, and how fresh each is.
+
+    Four on an install whose AI figures have never come through the sync,
+    three once they have (see UPLOADS).
+    """
     params = {"site": site_url}
+    cur.execute(
+        f"SELECT EXISTS (SELECT 1 FROM gsc_genai_daily g WHERE {_scope('g', site_url)} AND g.source = 'api') AS fed",
+        params,
+    )
+    ai_from_sync = bool((cur.fetchone() or {}).get("fed"))
     cur.execute(
         f"""
         SELECT i.kind, MAX(i.imported_at) AS last_imported, COUNT(*) AS files
@@ -283,6 +294,8 @@ def uploads_block(cur: Any, site_url: str | None, today: dt.date) -> list[dict[s
 
     out = []
     for spec in UPLOADS:
+        if spec["kind"] == "genai" and ai_from_sync:
+            continue
         cur.execute(
             f"SELECT MAX(t.{spec['column']}) AS through, COUNT(*) AS n FROM {spec['table']} t "
             f"WHERE {_scope('t', site_url)}",

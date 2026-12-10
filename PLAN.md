@@ -224,6 +224,10 @@ Tested behaviours worth knowing:
 
 ### Social "platform properties" — UI only, not in the API (checked 2026-09-10)
 
+> **Superseded 2026-12-09.** Google added platform properties to the API:
+> `sites.list` returns them with a `sc-creator-profile:` address and a
+> `platformProperty` object. See "v0.17.0". What follows is the state before.
+
 Search Console now supports **platform properties**: verify an Instagram, TikTok,
 X or YouTube account and get Insights + Performance reports for how that
 content performs in Google Search and Discover. Google's doc for it
@@ -254,6 +258,11 @@ for the writable scope, and Full permission would let it act. Recommend
 Restricted everywhere, including downgrading the property that has Full.
 
 ### There is no branded/non-branded dimension — but regex filters make it derivable
+
+> **Superseded 2026-11-16.** Google added a `brandedClassification`
+> dimension; the plugin has stored it in `gsc_branded_daily` since v0.4.0.
+> The plugin's own pattern-based split, described below, is still what the
+> reports use, because it works per search and Google's does not.
 
 Measured on a live property over 28 days with
 `INCLUDING_REGEX` / `EXCLUDING_REGEX` on QUERY (shares of the property's
@@ -1687,9 +1696,10 @@ What is not known, and how the build allows for it:
 9. Tests: `tests/test_genai_api.py` (client body with and without `scope`;
    a sync day against a stand-in client writes both tables and skips days
    before 2026-05-18; a refusal costs nothing else; the catch-up pass and
-   its cursor; importer does not overwrite API days; platform discovery,
-   labels and arrives-off rule) and additions to `tests/test_ai.py`,
-   `test_overview.py`, `test_context.py`, `test_alerts_insights.py`.
+   its cursor; importer does not overwrite API days; the AI page's source
+   line and page list in each state; the upload reminders, alert fact,
+   insight and context score for an API-fed website; platform discovery,
+   labels and arrives-off rule; migration 008 up, twice, and down).
 
 **Test plan.**
 

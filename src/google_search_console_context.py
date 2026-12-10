@@ -9,8 +9,10 @@ out of 100 made of five things worth twenty points each:
   brand        a brand pattern is set for the website           20 or 0
   money_pages  money pages named on the Onboarding tab          4 a page, 5 for all 20
   changes      changes logged in the last 90 days               4 a change, 5 for all 20
-  ai_report    how recent the imported Generative AI report is  20 up to 10 days behind,
+  ai_report    how recent Google's AI figures are               20 up to 10 days behind,
                                                                 10 up to 35, else 0
+               (since v0.17.0 the sync fetches them, so this
+               one fills by itself; before, it took an upload)
   click_value  a value of a click                               20 for every page ("all"),
                                                                 else 4 a page, 5 for all 20
 
@@ -101,10 +103,13 @@ def site_facts(cur: Any, site_url: str, today: dt.date) -> dict[str, Any]:
     money = len([p for p in (row["value"] if row and isinstance(row["value"], list) else []) if isinstance(p, str) and p.strip()])
     cur.execute("SELECT COUNT(*) AS n FROM gsc_changes WHERE site_url = %s AND changed_on > %s", (site_url, today - dt.timedelta(days=CHANGE_DAYS)))
     changes = int((cur.fetchone() or {}).get("n") or 0)
-    cur.execute("SELECT MAX(date) AS through FROM gsc_genai_daily WHERE site_url = %s", (site_url,))
-    through = (cur.fetchone() or {}).get("through")
+    cur.execute("SELECT MAX(date) AS through, COUNT(*) FILTER (WHERE source = 'api') AS api "
+                "FROM gsc_genai_daily WHERE site_url = %s", (site_url,))
+    ai_row = cur.fetchone() or {}
+    through = ai_row.get("through")
     values = click_values(cur, [site_url]).get(site_url, {})
     return {"brand": brand, "money_pages": money, "changes": changes, "ai_through": through,
+            "ai_from_sync": bool(ai_row.get("api")),
             "ai_days_behind": (today - through).days if through is not None else None,
             "value_all": EVERY_PAGE in values, "value_pages": len([k for k in values if k != EVERY_PAGE])}
 
@@ -130,9 +135,12 @@ def _day(value: dt.date) -> str:
 def _details(f: dict[str, Any]) -> dict[str, str]:
     """One sentence per thing for a single website: what is there, what is missing."""
     if f["ai_through"] is None:
-        ai = "Never imported. The AI page has no figures from Google without it."
+        ai = "None yet. They arrive with the next sync, or import Google's report."
     elif f["ai_days_behind"] <= AI_FRESH_DAYS:
-        ai = f"Covers up to {_day(f['ai_through'])}. Up to date."
+        ai = f"Covers up to {_day(f['ai_through'])}. Up to date." + (" Arrives with each sync." if f.get("ai_from_sync") else "")
+    elif f.get("ai_from_sync"):
+        ai = (f"Fetched up to {_day(f['ai_through'])}. {_plural(f['ai_days_behind'], 'day is', 'days are')} missing: "
+              "check that syncs are running.")
     else:
         ai = f"Last import covers up to {_day(f['ai_through'])}. {_plural(f['ai_days_behind'], 'day is', 'days are')} missing."
     if f["value_all"]:
@@ -158,7 +166,7 @@ ITEMS = [
     {"id": "brand", "label": "Brand terms", "action": "Edit terms", "tab": "properties"},
     {"id": "money_pages", "label": "Money pages", "action": "Name pages", "tab": "onboarding"},
     {"id": "changes", "label": "Changes logged", "action": "Log a change", "tab": "changes"},
-    {"id": "ai_report", "label": "Google's AI report", "action": "Import the latest", "tab": "imports"},
+    {"id": "ai_report", "label": "Google's AI figures", "action": "Import the latest", "tab": "imports"},
     {"id": "click_value", "label": "Value of a click", "action": "Add values", "tab": "onboarding"},
 ]
 
@@ -170,6 +178,10 @@ def context_block(cur: Any, site_url: str | None, today: dt.date | None = None) 
         facts = site_facts(cur, site_url, today)
         points, details = site_points(facts), _details(facts)
         items = [{**i, "points": points[i["id"]], "of": EACH, "detail": details[i["id"]]} for i in ITEMS]
+        if facts["ai_from_sync"]:
+            # Nothing to import: the sync brings them. Point at the website's
+            # sync status instead.
+            items = [{**i, "action": "Check syncs", "tab": "properties"} if i["id"] == "ai_report" else i for i in items]
         return {"site_url": site_url, "score": sum(points.values()), "items": items}
 
     cur.execute("SELECT site_url FROM gsc_sites WHERE enabled ORDER BY site_url")

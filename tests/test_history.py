@@ -140,8 +140,13 @@ class FakeGoogle:
         return None
 
     def query_search_analytics(self, site_url, *, start_date, end_date, dimensions,
-                               row_limit=1, start_row=0, data_state="final", search_type=None):
+                               row_limit=1, start_row=0, data_state="final", search_type=None, scope=None):
         metrics = {"clicks": 3, "impressions": 40, "ctr": 0.075, "position": 6.5}
+        if scope:
+            # Google's AI figures (v0.17.0): tests/test_genai_api.py has its
+            # own stand-in. Here they are refused, so these tests' row counts
+            # stay what they were.
+            raise sync.GscError("not in this stand-in", status=400)
         if dimensions == ["HOUR"] or search_type:
             return []
         if dimensions == []:

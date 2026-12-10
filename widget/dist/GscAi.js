@@ -96,7 +96,7 @@ function Trend({ weeks, hasAi, baseWeek }) {
       /* @__PURE__ */ jsxs("span", { className: "flex items-center gap-2", children: [
         /* @__PURE__ */ jsx("span", { className: "text-primary", style: { display: "inline-block", width: 16, height: 2, background: "currentColor" } }),
         "In AI answers",
-        hasAi && lastAi ? `: ${lastAi.ai_index?.toFixed(0)}` : ": not imported yet"
+        hasAi && lastAi ? `: ${lastAi.ai_index?.toFixed(0)}` : ": no figures yet"
       ] }),
       /* @__PURE__ */ jsxs("span", { className: "flex items-center gap-2", children: [
         /* @__PURE__ */ jsx("span", { className: "text-amber-400", style: { display: "inline-block", width: 16, height: 2, background: "currentColor" } }),
@@ -218,7 +218,7 @@ function Trend({ weeks, hasAi, baseWeek }) {
                         "Week of ",
                         day(hovered.week)
                       ] }),
-                      /* @__PURE__ */ jsx("div", { className: "text-foreground tabular-nums", children: hovered.ai === null ? "Not imported for this week" : `${fmt(hovered.ai)} in AI answers (${hovered.ai_index?.toFixed(0) ?? "\u2014"})` }),
+                      /* @__PURE__ */ jsx("div", { className: "text-foreground tabular-nums", children: hovered.ai === null ? "No AI figures for this week" : `${fmt(hovered.ai)} in AI answers (${hovered.ai_index?.toFixed(0) ?? "\u2014"})` }),
                       /* @__PURE__ */ jsx("div", { className: "text-foreground tabular-nums", children: hovered.all === null ? "\u2014" : `${fmt(hovered.all)} all search (${hovered.all_index?.toFixed(0) ?? "\u2014"})` })
                     ]
                   }
@@ -237,7 +237,7 @@ function Trend({ weeks, hasAi, baseWeek }) {
       "Weekly impressions, whole weeks only, both set to 100 in the week of ",
       day(baseWeek),
       " so their growth can be compared on one scale. ",
-      hasAi ? "The AI line is Google's own count from the report you import." : "There is no AI line yet: Google's AI figures come only from the report you import."
+      hasAi ? "The AI line is Google's own count." : "There is no AI line yet: it needs one whole week of Google's AI figures."
     ] })
   ] });
 }
@@ -301,6 +301,8 @@ function GscAi(props) {
   const period = data?.period_days ?? 28;
   const importsPath = config.imports_path ?? "/plugin/google-search-console/imports";
   const stale = li?.imported && typeof li.days_ago === "number" && li.days_ago > 35;
+  const src = data?.ai_source;
+  const fed = !!src && src.api > 0;
   return /* @__PURE__ */ jsxs("div", { className: "flex flex-col gap-4", children: [
     /* @__PURE__ */ jsxs("div", { className: "bg-card border border-border rounded-lg p-4 flex flex-wrap gap-3 items-end", children: [
       /* @__PURE__ */ jsxs("div", { className: "flex flex-col gap-1", style: { minWidth: 240, flex: "1 1 240px" }, children: [
@@ -311,7 +313,7 @@ function GscAi(props) {
         ] })
       ] }),
       /* @__PURE__ */ jsxs("div", { className: SMALL, style: { flex: "2 1 320px" }, children: [
-        "Two kinds of number on this page: what Google counted in its AI answers, from the report you import, and what is guessed from how a search is worded. They are never added together.",
+        "Two kinds of number on this page: what Google counted in its AI answers, and what is guessed from how a search is worded. They are never added together.",
         loading && data ? " Loading\u2026" : ""
       ] })
     ] }),
@@ -333,7 +335,7 @@ function GscAi(props) {
             label: "Times shown in Google's AI answers",
             value: google?.imported ? fmt(google.impressions ?? 0) : "\u2014",
             muted: !google?.imported,
-            sub: google?.imported ? `${period} days to ${day(google.through)}, from Google's own report.${google.impressions_change === null || google.impressions_change === void 0 ? "" : ` ${google.impressions_change >= 0 ? "Up" : "Down"} ${pct(Math.abs(google.impressions_change), 0)} on the ${period} days before.`}` : "Not imported yet. Google's AI figures are not in the API."
+            sub: google?.imported ? `${period} days to ${day(google.through)}, Google's own count.${google.impressions_change === null || google.impressions_change === void 0 ? "" : ` ${google.impressions_change >= 0 ? "Up" : "Down"} ${pct(Math.abs(google.impressions_change), 0)} on the ${period} days before.`}` : "None yet. They arrive with the next sync."
           }
         ),
         /* @__PURE__ */ jsx(
@@ -342,7 +344,7 @@ function GscAi(props) {
             label: "Clicks from AI answers",
             value: google?.imported ? fmt(google.clicks ?? 0) : "\u2014",
             muted: !google?.imported,
-            sub: google?.imported ? `A click rate of ${pct(google.ctr)}, against ${pct(google.all_ctr)} for all search over the same days.` : "Comes with the same report."
+            sub: google?.imported ? `A click rate of ${pct(google.ctr)}, against ${pct(google.all_ctr)} for all search over the same days.` : "Comes with the same figures."
           }
         ),
         /* @__PURE__ */ jsx(
@@ -371,17 +373,25 @@ function GscAi(props) {
             className: "flex flex-wrap items-center gap-3 text-xs",
             style: { borderTop: "1px solid hsl(var(--border))", paddingTop: 12 },
             children: [
-              /* @__PURE__ */ jsxs("span", { className: stale || !li?.imported ? "text-amber-400" : "text-muted-foreground", style: { flex: "1 1 320px" }, children: [
-                "Google's AI report is not in the API. Download it from Search Console and drop the file in Imports.",
+              fed ? /* @__PURE__ */ jsxs("span", { className: "text-muted-foreground", style: { flex: "1 1 320px" }, children: [
+                "Google's AI figures arrive with each sync",
+                src && src.websites > 1 && src.api < src.websites ? ` for ${src.api} of ${src.websites} websites` : "",
+                src?.from && src?.through ? `, ${day(src.from)} to ${day(src.through)}` : "",
+                ".",
                 " ",
-                li?.imported ? `Last import: ${day(li.imported_on)}${li.covers_to ? `, covering up to ${day(li.covers_to)}` : ""}.${stale ? " That is over a month ago." : ""}` : "Nothing has been imported yet."
+                "Google offers them from 18 May 2026, with no average position and no list of searches.",
+                src && src.websites > 1 && src.api < src.websites ? " The other websites get theirs on a coming sync." : " For earlier days, import Google's report."
+              ] }) : /* @__PURE__ */ jsxs("span", { className: stale || !li?.imported ? "text-amber-400" : "text-muted-foreground", style: { flex: "1 1 320px" }, children: [
+                "Google's AI figures arrive with the next sync, back to 18 May 2026.",
+                " ",
+                li?.imported ? `Until then this page shows the report you imported on ${day(li.imported_on)}${li.covers_to ? `, covering up to ${day(li.covers_to)}` : ""}.` : "If a sync has run on this version and this line has not changed, Google refused the request: see the sync's log."
               ] }),
               /* @__PURE__ */ jsx(
                 "a",
                 {
                   href: importsPath,
                   className: "h-9 px-3 rounded-md border border-border bg-background text-sm text-foreground hover:bg-secondary/30 flex items-center",
-                  children: li?.imported ? "Import the latest" : "Import the report"
+                  children: fed ? "Import earlier days" : li?.imported ? "Import the latest" : "Import the report"
                 }
               )
             ]
@@ -459,10 +469,11 @@ function GscAi(props) {
       ] }),
       /* @__PURE__ */ jsxs("div", { className: PANEL, children: [
         /* @__PURE__ */ jsx("div", { className: HEADING, children: "Pages Google's AI shows" }),
-        !pages?.imported ? /* @__PURE__ */ jsx(Empty, { children: "This list comes from the Generative AI report. Import it on the Imports tab and each page appears here with how much of its visibility is inside an AI answer." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+        !pages?.imported ? /* @__PURE__ */ jsx(Empty, { children: "No pages yet. They arrive with the next sync: each page Google shows in its AI answers appears here with how much of its visibility is inside one." }) : /* @__PURE__ */ jsxs(Fragment, { children: [
           /* @__PURE__ */ jsxs("div", { className: SMALL, children: [
-            "From Google's report",
+            pages.source === "import" ? "From the report you imported" : "Google's own count",
             pages.from && pages.to ? `, ${day(pages.from)} to ${day(pages.to)}` : "",
+            pages.source === "mixed" ? " (each website over its own dates)" : "",
             ". The share is how much of a page's visibility now happens inside an AI answer. Clicks are set against the same dates a year earlier. A high share with falling clicks is the page being read by the AI instead of visited."
           ] }),
           /* @__PURE__ */ jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs("table", { className: "w-full text-sm", style: { minWidth: 820 }, children: [

@@ -48,6 +48,18 @@ DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 # Google's hard ceiling on rows per searchAnalytics request.
 MAX_ROW_LIMIT = 25000
 
+# `scope` value for Google's AI figures, spelled as Google's reference and
+# announcement spell it. (The discovery document lists the enum as
+# GENERATIVE_AI; the API takes the lowercase forms for `type` and `dataState`
+# too, which is what this plugin has always sent.) First day Google holds
+# these figures for: asking for an earlier one returns nothing.
+SCOPE_GENERATIVE_AI = "generativeAi"
+GENERATIVE_AI_FIRST_DAY = "2026-05-18"
+
+# sites.list marks a verified social profile ("platform property") with this
+# siteUrl prefix and a `platformProperty` object: {platform, handle}.
+PLATFORM_PREFIX = "sc-creator-profile:"
+
 # Search Console finalises data ~2 days in arrears. Asking for anything more
 # recent returns empty rows (with data_state="final"), so the sync never even
 # asks — see LATEST_DATA_LAG_DAYS use in the sync script.
@@ -405,7 +417,8 @@ class GscClient:
     def list_sites(self) -> list[dict[str, Any]]:
         """Every property this service account can read.
 
-        Returns entries shaped {siteUrl, permissionLevel}. Properties with
+        Returns entries shaped {siteUrl, permissionLevel}, plus, for a social
+        profile, {platformProperty: {platform, handle}}. Properties with
         permissionLevel 'siteUnverifiedUser' are dropped — they appear in the
         list but every data query against them fails.
         """
@@ -430,8 +443,16 @@ class GscClient:
         start_row: int = 0,
         data_state: str = "final",
         search_type: str | None = None,
+        scope: str | None = None,
     ) -> list[dict[str, Any]]:
         """One page of Search Analytics rows.
+
+        `scope` maps to the request body's `scope` field (added to the API
+        2026-12-09). None means Google's default, "overall", which includes
+        AI results. SCOPE_GENERATIVE_AI asks for AI Overviews, AI Mode and
+        Discover's AI features only: those rows carry clicks, impressions and
+        ctr, and no `position`. Google accepts it with type web,
+        webMultimodal or discover.
 
         `search_type` maps to the request body's `type` field; None means
         Google's default ("web"). "webMultimodal" (Google Lens, Circle to
@@ -464,6 +485,8 @@ class GscClient:
             body["dataState"] = data_state
         if search_type:
             body["type"] = search_type
+        if scope:
+            body["scope"] = scope
 
         payload = self._request("POST", url, json_body=body)
         rows = [row for row in (payload.get("rows") or []) if isinstance(row, dict)]

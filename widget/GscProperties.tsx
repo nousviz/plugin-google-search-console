@@ -29,7 +29,9 @@ interface BrandMessage {
 
 interface PropertyRow {
   site_url: string;
-  site_type: string;
+  site_type: string;          // domain | url_prefix | platform (a social profile, v0.17.0)
+  platform?: string | null;   // youtube | instagram | tiktok | x
+  handle?: string | null;
   permission_level: string | null;
   enabled: boolean;
   last_synced_at: string | null;
@@ -78,6 +80,24 @@ const PERMISSION_LABEL: Record<string, string> = {
   siteFullUser: "Full",
   siteRestrictedUser: "Restricted",
 };
+
+const PLATFORM_LABEL: Record<string, string> = {
+  youtube: "YouTube",
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  x: "X",
+};
+
+// What kind of property a row is. A social profile (Search Console's
+// "platform property") is named by its platform, with its handle when Google
+// gives one.
+function typeLabel(row: { site_type: string; platform?: string | null; handle?: string | null }): string {
+  if (row.site_type === "platform") {
+    const name = PLATFORM_LABEL[row.platform ?? ""];
+    return `${name ? `${name} profile` : "Social profile"}${row.handle ? ` (${row.handle})` : ""}`;
+  }
+  return row.site_type === "domain" ? "Domain property" : "URL prefix";
+}
 
 function statusClass(status: string | null): string {
   if (status === "success") return "text-green-400";
@@ -412,7 +432,7 @@ export default function GscProperties(props: CustomWidgetProps) {
                       {row.site_url}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {row.site_type === "domain" ? "Domain property" : "URL prefix"}
+                      {typeLabel(row)}
                       {row.first_date && row.last_date
                         ? ` · ${row.first_date} → ${row.last_date}`
                         : ""}

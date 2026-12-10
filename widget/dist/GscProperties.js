@@ -6,6 +6,19 @@ var PERMISSION_LABEL = {
   siteFullUser: "Full",
   siteRestrictedUser: "Restricted"
 };
+var PLATFORM_LABEL = {
+  youtube: "YouTube",
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  x: "X"
+};
+function typeLabel(row) {
+  if (row.site_type === "platform") {
+    const name = PLATFORM_LABEL[row.platform ?? ""];
+    return `${name ? `${name} profile` : "Social profile"}${row.handle ? ` (${row.handle})` : ""}`;
+  }
+  return row.site_type === "domain" ? "Domain property" : "URL prefix";
+}
 function statusClass(status) {
   if (status === "success") return "text-green-400";
   if (status === "error") return "text-red-400";
@@ -228,7 +241,7 @@ function GscProperties(props) {
             }
           ),
           /* @__PURE__ */ jsxs("div", { className: "text-xs text-muted-foreground", children: [
-            row.site_type === "domain" ? "Domain property" : "URL prefix",
+            typeLabel(row),
             row.first_date && row.last_date ? ` \xB7 ${row.first_date} \u2192 ${row.last_date}` : ""
           ] })
         ] }),

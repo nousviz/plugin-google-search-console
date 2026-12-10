@@ -77,7 +77,7 @@ def database_checks() -> None:
           [("brand", 0, 20), ("money_pages", 0, 20), ("changes", 0, 20), ("ai_report", 0, 20), ("click_value", 0, 20)] and b["score"] == 0, str(b))
     details = {i["id"]: i["detail"] for i in b["items"]}
     check("each says what is missing", "Not set" in details["brand"] and "None named" in details["money_pages"] and "None in the last 90 days" in details["changes"]
-          and "Never imported" in details["ai_report"] and "None set" in details["click_value"], str(details))
+          and "arrive with the next sync" in details["ai_report"] and "None set" in details["click_value"], str(details))
     check("each links to the tab where it is added", [(i["action"], i["tab"]) for i in b["items"]] ==
           [("Edit terms", "properties"), ("Name pages", "onboarding"), ("Log a change", "changes"), ("Import the latest", "imports"), ("Add values", "onboarding")])
 
