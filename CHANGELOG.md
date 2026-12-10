@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.17.0] — Google's AI figures arrive with the sync
+
+Google opened two things in its Search Console API on 9 December 2026. This
+release uses both. Neither has been run against Google yet: the first sync
+after the update is the first live run, and a refusal from Google is logged
+without costing the rest of the sync.
+
+### Added
+
+- **Google's AI figures without an upload.** Times shown in AI Overviews, AI
+  Mode and Discover's AI features, and the clicks from them, now come with
+  each sync. The first syncs after the update also fetch the days back to
+  18 May 2026, the earliest Google offers. Google gives no average position
+  and no list of searches for these figures.
+- **Pages Google's AI shows, by day.** The list on AI & Surfaces now covers
+  the last 28 days and is refreshed by every sync. Before, it was one total
+  over whatever dates your last uploaded file covered.
+- **Social profiles.** A YouTube, Instagram, TikTok or X profile verified in
+  Search Console is now recognised and named as such on the Properties tab.
+  It arrives switched off, so its figures are never added into your website
+  totals unless you switch it on.
+
+### Changed
+
+- The reminders to upload the Generative AI report (Overview, AI & Surfaces,
+  the stale-upload alert and insight, the context score) stop for a website
+  whose AI figures arrive with the sync. Uploading still works and is still
+  the only way to hold days before 18 May 2026.
+- An uploaded day no longer replaces a day already fetched from Google.
+
 ## [0.16.1] — A new update address
 
 ### Changed

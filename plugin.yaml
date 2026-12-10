@@ -10,7 +10,7 @@
 
 name: google-search-console
 display_name: Google Search Console
-version: 0.16.1
+version: 0.17.0
 description: >
   Search Console performance data in NousViz. Drop in a Google service-account
   key and the plugin discovers every property that account can read, then syncs
