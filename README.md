@@ -8,7 +8,7 @@ by query, landing page, device and country.
 | | |
 |---|---|
 | **Slug** | `google-search-console` |
-| **Storage** | Postgres (18 tables, `gsc_` prefix) |
+| **Storage** | Postgres (22 tables, `gsc_` prefix) |
 | **Schedule** | Nightly, 03:40 UTC |
 | **Minimum core** | NousViz v0.9.5.3 |
 | **Runtime deps** | none beyond the host's `httpx` + `cryptography` |
@@ -108,6 +108,10 @@ fewer websites they all start switched on; when it sees more, nothing is on
 until you choose — a first backfill is minutes per website, and switching on
 a large portfolio at once queues all of it.
 
+A YouTube, Instagram, TikTok or X profile verified in Search Console is
+listed too, named as a profile. It always arrives switched off, so its
+figures are never added into your website totals unasked.
+
 ### 5. Run the first sync
 
 Click **Run sync** on the Settings tab, or wait for the nightly one. The first
@@ -152,8 +156,10 @@ After that, the top of the Overview is one widget that answers, in order:
 
 - **History you hold** — per kind of data, how much of Google's 16 months is
   stored, and how many older days are still to fetch.
-- **Reports you have to upload** — Generative AI, crawl stats, page indexing
-  and latest links are not in Google's API. Each row says what the report
+- **Reports you have to upload** — crawl stats, page indexing and latest
+  links are not in Google's API. (Generative AI was the fourth until Google
+  added it to the API in December 2026; it is listed here only until the
+  first sync has fetched it.) Each row says what the report
   feeds, how far the last upload reaches, whether it is behind (a month for
   the first three, about three months for links) and where in Search Console
   to download it.
@@ -296,10 +302,13 @@ answers, and what is guessed from how a search is worded.
   answers and clicks down 10% or more; "not an AI effect: ranking fell"
   needs under 15% and an average position at least one place worse.
 
-Google's own AI figures exist only in the Generative AI report, which is not
-in the API: download it from Search Console and upload it on the Imports
-tab. Without it the chart shows all search alone and the page list is empty.
-Google also does not mark which searches were AI, and hides the searches
+Google's own AI figures come with each sync, from 18 May 2026, the first day
+Google offers them through its API: clicks, impressions and click rate, by
+day and by page. Google gives no average position and no list of searches
+for them. The first syncs after updating to 0.17.0 fetch the days back to
+18 May. For anything earlier, download the Generative AI report from Search
+Console and upload it on the Imports tab; a day the sync has fetched is
+never replaced by an upload. Google also does not mark which searches were AI, and hides the searches
 behind a large share of impressions, so every guessed count is a floor.
 ChatGPT, Perplexity and the Gemini app are not in Search Console at all.
 
@@ -436,20 +445,20 @@ discards after a few days. Renders entirely from SQL.
 **Imports** — drag-and-drop for the reports Google keeps out of the API,
 exactly as the Search Console UI exports them (zip files included — no need
 to unzip): **Generative AI features** (Google's own AI Overviews / AI Mode
-numbers → daily history + top-pages snapshots, shown on the AI & Surfaces tab
-next to the regex segments), **Crawl stats**, **Page indexing** and **Latest
+numbers; since 0.17.0 the sync fetches these itself from 18 May 2026, so the
+upload is only for earlier days), **Crawl stats**, **Page indexing** and **Latest
 links**. The report kind is detected from the file's contents; the filename
 pre-selects the property, which you confirm in a dropdown. Dates are read
 from the rows, so any export range works and overlapping re-imports
-de-duplicate. A cadence that works: Generative AI, Crawl stats and Page
+de-duplicate. A cadence that works: Crawl stats and Page
 indexing monthly (1st of the month, "Last 3 months" where offered), Latest
 links quarterly.
 
 Two honest caveats, also printed on the tab: segment numbers cover only the
 queries Google names (most are withheld for privacy), and "LLM-style" is a
-phrasing heuristic — Search Console's own *Generative AI* report is not
-available through the API (verified 2026-12-01), so this is the closest view
-the API allows. Segments are editable via
+phrasing heuristic — Google's own AI figures (in the API since
+2026-12-09) carry no search text, so wording is still the only way to guess
+which searches were prompts. Segments are editable via
 `GET/POST/DELETE /api/plugins/google-search-console/segments`; a Settings UI
 is planned.
 
@@ -492,8 +501,8 @@ numbers Search Console's own regex filter gives for the same site and dates.
 
 ## What gets stored
 
-Twenty-one tables, all prefixed `gsc_` (the Generative AI, crawl, indexing
-and links tables fill only from the Imports tab; the last two hold what you
+Twenty-two tables, all prefixed `gsc_` (the crawl, indexing and links
+tables fill only from the Imports tab; the last two hold what you
 add yourself):
 
 | Table | One row per | Typical volume |
@@ -511,7 +520,8 @@ add yourself):
 | `gsc_segment_daily` | property × day × segment | ~6/day/property |
 | `gsc_query_page` | property × search × page, one 90-day window, replaced each sync | up to 50,000/property in all |
 | `gsc_sync_state` | per-property sync watermark | one per property |
-| `gsc_genai_daily` | property × day, Google's AI report (imported) | per import |
+| `gsc_genai_daily` | property × day, Google's AI figures (synced from 18 May 2026; earlier days imported) | 1/day/property |
+| `gsc_genai_page_daily` | property × day × page shown in Google's AI answers | up to the page cap/day/property |
 | `gsc_genai_pages` | property × import day × page (imported snapshot) | per import |
 | `gsc_crawl_daily` | property × day of crawl stats (imported) | per import |
 | `gsc_coverage_daily` | property × day of indexing counts (imported) | per import |

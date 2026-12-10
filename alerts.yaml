@@ -210,10 +210,12 @@ queries:
   - id: upload_age_days
     label: Age of each uploaded report
     description: >-
-      Days since each of the four reports Google keeps out of its API last
-      reached: Generative AI, crawl stats, page indexing (by the newest day
-      in the data) and latest links (by the day of the upload). Only reports
-      uploaded at least once are listed. Set it to alert above 35 days and
+      Days since each report you upload last reached: crawl stats, page
+      indexing (by the newest day in the data) and latest links (by the day
+      of the upload), which Google keeps out of its API, and Generative AI
+      for a website whose AI figures have only ever come from an upload (the
+      sync fetches them since v0.17.0). Only reports uploaded at least once
+      are listed. Set it to alert above 35 days and
       you will be reminded once a month.
     value_label: days old
     default_period: yesterday
@@ -225,6 +227,7 @@ queries:
       FROM (
         SELECT g.site_url, 'Generative AI' AS report, (CURRENT_DATE - MAX(g.date)) AS days
         FROM gsc_genai_daily g JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled GROUP BY g.site_url
+        HAVING bool_and(g.source = 'import')
         UNION ALL
         SELECT c.site_url, 'Crawl stats', (CURRENT_DATE - MAX(c.date))
         FROM gsc_crawl_daily c JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled GROUP BY c.site_url

@@ -175,6 +175,7 @@ def _import_genai(cur, site_url: str, members: dict[str, str]) -> dict[str, Any]
         ON CONFLICT (site_url, date) DO UPDATE SET
             clicks = EXCLUDED.clicks, impressions = EXCLUDED.impressions,
             ctr = EXCLUDED.ctr, imported_at = now()
+        WHERE gsc_genai_daily.source <> 'api'
         """,
         daily,
     )

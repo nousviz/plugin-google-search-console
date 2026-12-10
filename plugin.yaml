@@ -10,7 +10,7 @@
 
 name: google-search-console
 display_name: Google Search Console
-version: 0.16.1
+version: 0.17.0
 description: >
   Search Console performance data in NousViz. Drop in a Google service-account
   key and the plugin discovers every property that account can read, then syncs
@@ -55,11 +55,13 @@ long_description: |
   | `gsc_appearance_daily` | property × day × search appearance | ~5/day/property |
   | `gsc_branded_daily` | property × day × Google's branded split | 2/day/property |
   | `gsc_multimodal_daily` | property × day (visual search totals) | 1/day/property |
+  | `gsc_genai_daily` | property × day (Google's AI figures) | 1/day/property |
+  | `gsc_genai_page_daily` | property × day × page in Google's AI answers | up to the page cap |
   | `gsc_hourly` | property × hour (accumulated permanently) | 24/day/property |
   | `gsc_segment_daily` | property × day × query segment | ~6/day/property |
 
   The **AI & Surfaces** tab opens with a page that sets Google's own AI
-  figures (from the report you import) against all search, groups the
+  figures (fetched with each sync, from 18 May 2026) against all search, groups the
   searches that read like prompts, and says what Google's AI is doing to
   each page. Below it, the query data as an AI-visibility lens:
   built-in regex segments spot LLM-style searches (full-sentence questions,
@@ -236,6 +238,7 @@ databases:
       - gsc_segments
       - gsc_segment_daily
       - gsc_genai_daily
+      - gsc_genai_page_daily
       - gsc_genai_pages
       - gsc_crawl_daily
       - gsc_coverage_daily
@@ -397,25 +400,49 @@ datasets:
       filter enabled.
 
   - name: gsc_genai_daily
-    label: Google-attributed AI per day (imported)
+    label: Google-attributed AI per day
     semantic_type: fact
     description: |-
-      Google's OWN Generative AI report numbers — daily AI Overviews / AI
-      Mode clicks, impressions and CTR. Not available in the API: rows arrive
-      only through the Imports tab (the report's zip export), so coverage is
-      whatever the operator has imported.
+      Google's OWN count of AI Overviews, AI Mode and Discover AI features:
+      daily clicks, impressions and CTR. Since v0.17.0 the sync fetches them
+      (source = 'api'), back to 2026-05-18, the first day Google holds.
+      Earlier days, and installs not yet synced on v0.17.0, have only what
+      the operator uploaded on the Imports tab (source = 'import').
 
       Grain: property × day. SUM clicks and impressions; recompute CTR as a
-      ratio of sums. The authoritative AI numbers — compare with the regex
-      segments (gsc_segment_daily), which are heuristics over named queries
-      and will differ. Missing days mean "not imported yet", not zero. Join
-      gsc_sites on site_url, filter enabled.
+      ratio of sums. No position: Google gives none. These clicks and
+      impressions are INCLUDED in gsc_daily's totals, never add the two.
+      The authoritative AI numbers — compare with the regex segments
+      (gsc_segment_daily), which are heuristics over named queries and will
+      differ. A fetched day with zeros had no AI impressions; a missing day
+      was not fetched or imported. Join gsc_sites on site_url, filter
+      enabled.
+
+  - name: gsc_genai_page_daily
+    label: Pages in Google's AI answers per day
+    semantic_type: fact
+    description: |-
+      Each page Google showed in its AI answers, per day: clicks,
+      impressions and CTR, fetched by the sync from 2026-05-18 (v0.17.0).
+      Up to the same number of pages a day as gsc_page_daily, the most
+      clicked.
+
+      Grain: property × day × page. SUM clicks and impressions over days;
+      recompute CTR as a ratio of sums. No position and no search text:
+      Google gives neither. To see how much of a page's visibility is inside
+      AI answers, divide by the same page's impressions in gsc_page_daily
+      over the same days (these rows are included in those). Page rows do
+      not add up to gsc_genai_daily's totals. Join gsc_sites on site_url,
+      filter enabled.
 
   - name: gsc_genai_pages
     label: AI top pages (imported snapshots)
     semantic_type: fact
     description: |-
-      Top pages from the Generative AI export's Pages sheet. The export
+      Top pages from the Generative AI export's Pages sheet. Prefer
+      gsc_genai_page_daily, which has dates, wherever it has rows; this
+      table matters only for dates before 2026-05-18 or an install the sync
+      has not filled yet. The export
       aggregates over its whole date range with no per-row dates, so rows are
       snapshots keyed by the day they were imported.
 

@@ -224,6 +224,10 @@ Tested behaviours worth knowing:
 
 ### Social "platform properties" — UI only, not in the API (checked 2026-09-10)
 
+> **Superseded 2026-12-09.** Google added platform properties to the API:
+> `sites.list` returns them with a `sc-creator-profile:` address and a
+> `platformProperty` object. See "v0.17.0". What follows is the state before.
+
 Search Console now supports **platform properties**: verify an Instagram, TikTok,
 X or YouTube account and get Insights + Performance reports for how that
 content performs in Google Search and Discover. Google's doc for it
@@ -254,6 +258,11 @@ for the writable scope, and Full permission would let it act. Recommend
 Restricted everywhere, including downgrading the property that has Full.
 
 ### There is no branded/non-branded dimension — but regex filters make it derivable
+
+> **Superseded 2026-11-16.** Google added a `brandedClassification`
+> dimension; the plugin has stored it in `gsc_branded_daily` since v0.4.0.
+> The plugin's own pattern-based split, described below, is still what the
+> reports use, because it works per search and Google's does not.
 
 Measured on a live property over 28 days with
 `INCLUDING_REGEX` / `EXCLUDING_REGEX` on QUERY (shares of the property's
@@ -1588,6 +1597,141 @@ is not public yet). It recovers by itself once the public repository exists.
 **CHANGELOG stub.** In `CHANGELOG.md` under `[0.16.1]`.
 
 ---
+
+## v0.17.0 — Google's AI figures from the API, and social profiles
+
+**Ticket.** Google added two things to the Search Console API on 2026-12-09
+(developers.google.com/search/blog/2026/12/search-console-api-ai-platforms).
+The owner asked for both in the plugin the same day.
+
+1. **AI performance data.** `searchanalytics.query` takes a new optional
+   `scope`: `"overall"` (the default, which includes AI results) or
+   `"generativeAi"` (AI Overviews, AI Mode and the AI features in Discover,
+   only). It returns clicks, impressions and CTR. It returns no average
+   position and no breakdown by search. History starts 2026-05-18. It is
+   accepted with `type` web, webMultimodal or discover.
+
+   Until now these figures reached the plugin only as a file the user
+   downloads from Search Console and uploads on the Imports tab (v0.5.0).
+   Everything built on them says so: the AI tab's amber line, the Overview's
+   upload reminders, the "uploaded report has gone stale" alert and insight,
+   the "Google's AI report" item of the context score, and the dataset
+   descriptions. An install that never uploaded the file has no AI line at
+   all. And the page list is one total over the uploaded file's whole date
+   range, so "which pages did AI answers show last month" cannot be answered.
+
+2. **Platform properties.** A verified YouTube, Instagram, TikTok or X
+   profile is now returned by `sites.list`, with a `siteUrl` that starts
+   `sc-creator-profile:` and a `platformProperty` object (`platform`,
+   optional `handle`). PLAN.md "Social platform properties" recorded this as
+   open on 2026-09-10 and noted that `site_type_for()` would label such a
+   property "URL prefix". It would also get a brand pattern derived from the
+   wrong part of its address, and on a key that sees three properties or
+   fewer it would be switched on by itself and added into every "all
+   websites" total.
+
+Already in the plugin, nothing to do: Google's branded split
+(`brandedClassification`) and visual search (`webMultimodal`), both since
+v0.4.0. Not used: `filterLists` (several countries or devices in one
+request). The sync asks for every country and device unfiltered, so there is
+nothing for it to shorten.
+
+What is not known, and how the build allows for it:
+- **Nothing here has been run against Google.** No install with a key is
+  reachable from the build machine. Every new request goes through the same
+  wrapper as the v0.4.0 surfaces: a refusal is logged once per property per
+  run and costs that surface only, never the day.
+- **Letter case of the new value.** Google's reference and blog post use
+  `"generativeAi"`; the discovery document lists `GENERATIVE_AI`. The plugin
+  sends the documented lowercase form, as it already does for `type`.
+- **Whether a service account can be added to a platform property.** Google
+  says adding and deleting platform properties through the API is not
+  supported and says nothing about users. If it cannot, the profile simply
+  never appears in the list.
+- **Whether the uploaded report and the API agree to the click.** Both are
+  Google's own count of the same thing. Where both exist for a day the API
+  figure is kept, and a later upload does not overwrite it.
+
+**Plan.**
+1. Migration `008_v0170_genai_api.sql`: `gsc_genai_daily` gains `source`
+   (`import` or `api`, existing rows `import`) and `synced_at`; new table
+   `gsc_genai_page_daily` (website x day x page: clicks, impressions, CTR;
+   no position, Google returns none); `gsc_sites` gains `platform` and
+   `handle`.
+2. Client: `query_search_analytics(..., scope=None)` sends `scope` only when
+   given. `list_sites` already passes each entry through whole.
+3. Sync, per day from 2026-05-18: one request for the day's AI totals and one
+   for its pages (same row cap as ordinary pages). Then, once per install, a
+   catch-up pass over the days from 2026-05-18 that were synced before this
+   release: two requests a day, a slice of days per property in turn, inside
+   the run's existing time budget, cursor saved after every day under
+   `genai` in the property's sync state. It does not depend on the "full
+   history" setting: about 400 requests per property in all. A refusal on
+   the first day of a slice leaves the cursor where it is for the next run.
+4. Importer: an uploaded day never overwrites a day the API filled.
+5. AI tab (`google_search_console_ai.py`, `GscAi.tsx`):
+   - Tiles and chart read `gsc_genai_daily` as before, so they fill by
+     themselves once the sync has run.
+   - "Pages Google's AI shows": for a website with API page rows, the 28 days
+     up to its last AI day, each page against its ordinary figures for the
+     same 28 days and a year earlier. A website with only an uploaded page
+     list keeps the old reading.
+   - The amber upload line is replaced by one that says where the figures
+     come from and how far they reach; it asks for an upload only when a
+     website has neither.
+6. Everything that nags for the upload stops for a website the API feeds:
+   Overview upload reminders, `upload_age_days` alert fact, the stale-upload
+   insight. The context score's "Google's AI report" item is full when the
+   figures are current, whichever way they arrived, and its action reads
+   "Run a sync" instead of "Import the latest" when they come from the API.
+7. Platform properties: `site_type` `platform`, `platform` and `handle`
+   stored; the Properties tab shows "TikTok profile" and so on; no default
+   brand pattern is guessed for one; a newly discovered profile always
+   arrives switched off, whatever the number of properties, so it is never
+   added into website totals unasked.
+8. Words: dataset descriptions in `plugin.yaml` and `semantics.yaml`, the
+   declarative panels' "(imported)" labels, README. PLAN.md's "Social
+   platform properties" and "no branded dimension" notes get a dated line
+   each saying what changed.
+9. Tests: `tests/test_genai_api.py` (client body with and without `scope`;
+   a sync day against a stand-in client writes both tables and skips days
+   before 2026-05-18; a refusal costs nothing else; the catch-up pass and
+   its cursor; importer does not overwrite API days; the AI page's source
+   line and page list in each state; the upload reminders, alert fact,
+   insight and context score for an API-fed website; platform discovery,
+   labels and arrives-off rule; migration 008 up, twice, and down).
+
+**Test plan.**
+
+- [ ] `tests/test_genai_api.py` passes, both halves.
+- [ ] Every other test file still passes against a throwaway Postgres.
+- [ ] Migration 008 applies on a database at 007 with rows in
+      `gsc_genai_daily`; its down file reverses it.
+- [ ] The AI widget driven in a browser against the test database, desktop
+      and phone width, in three states: API-fed, upload only, neither. No
+      console errors.
+- [ ] The Properties widget shows a profile with its platform name, switched
+      off.
+- [ ] `scripts/smoke-test.sh`, `validate-manifest.py` and `preflight.sh`
+      pass; widget typecheck, build and bundle hygiene pass.
+- [ ] No real site, search or figure in any file.
+- [ ] `git ls-remote --tags origin` shows `v0.17.0`; `plugin.yaml` matches.
+- [ ] Operator, after Update and one sync: the sync's log has no "Google
+      refused the generativeAi data" warning. If it has one, the wording of
+      Google's error decides the fix (this is the first live run).
+- [ ] Operator: AI & Surfaces shows the two AI tiles filled and the AI line
+      on the chart without any upload; the line under the tiles says the
+      figures come with each sync and names the last day.
+- [ ] Operator: after one or two more syncs the chart's AI line reaches back
+      to May 2026.
+- [ ] Operator: "Pages Google's AI shows" lists pages for the last 28 days.
+- [ ] Operator: the Overview no longer asks for the Generative AI upload.
+- [ ] Operator with a verified social profile only: Properties lists it with
+      its platform name, switched off; switching it on and running a sync
+      fills it or logs Google's refusal without failing the other websites.
+- [ ] No browser console errors (hard refresh first).
+
+**CHANGELOG stub.** In `CHANGELOG.md` under `[0.17.0]`.
 
 ## v0.7.0+ — deliberately not now
 

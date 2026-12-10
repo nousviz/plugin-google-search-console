@@ -7,10 +7,15 @@ tests/test_ai.py can run the lot against a real Postgres.
 
 TWO KINDS OF NUMBER, NEVER MIXED
 --------------------------------
-Counted by Google   The Generative AI report, which exists only as a file the
-                    user downloads from Search Console and uploads on the
-                    Imports tab (it is not in the API). gsc_genai_daily holds
-                    its daily figures, gsc_genai_pages its page list.
+Counted by Google   Google's own AI figures. Since v0.17.0 the sync fetches
+                    them (the API's `scope: "generativeAi"`, from 2026-05-18):
+                    gsc_genai_daily holds each day's totals,
+                    gsc_genai_page_daily each day's pages. Before that they
+                    came only from a file the user downloads from Search
+                    Console and uploads on the Imports tab; such days are
+                    still in gsc_genai_daily (source 'import'), and the
+                    file's page list, one total over its dates, is in
+                    gsc_genai_pages.
 Guessed from words  Google counts AI Overviews and AI Mode inside the normal
                     totals and does not mark which searches they were. The
                     groups below go by how a search is worded, over the named
@@ -54,6 +59,41 @@ PAGE_LIMIT = 25
 # day, and never clicked: software asking the same prompt on a schedule.
 TRACK_MIN_WORDS = 8
 TRACK_MIN_DAYS = 14
+
+def source_block(cur: Any, site_url: str | None) -> dict[str, Any]:
+    """Where each website's AI figures come from, counted over the selection.
+
+    `api` websites have days the sync fetched; `upload_only` have days from an
+    uploaded file and none from the sync; `none` have neither. `from` and
+    `through` are the first and last day the sync has fetched.
+    """
+    cur.execute(
+        f"""
+        SELECT COUNT(*)                                             AS websites,
+               COUNT(*) FILTER (WHERE x.api_days > 0)               AS api,
+               COUNT(*) FILTER (WHERE x.api_days = 0 AND x.days > 0) AS upload_only,
+               MIN(x.api_from)                                      AS api_from,
+               MAX(x.api_through)                                   AS api_through
+          FROM (
+            SELECT s.site_url,
+                   COUNT(g.date)                                    AS days,
+                   COUNT(g.date) FILTER (WHERE g.source = 'api')    AS api_days,
+                   MIN(g.date) FILTER (WHERE g.source = 'api')      AS api_from,
+                   MAX(g.date) FILTER (WHERE g.source = 'api')      AS api_through
+              FROM gsc_sites s
+              LEFT JOIN gsc_genai_daily g ON g.site_url = s.site_url
+             WHERE {_scope('s', site_url)}
+          GROUP BY s.site_url
+          ) x
+        """, {"site": site_url})
+    row = cur.fetchone() or {}
+    websites, api, upload_only = (int(row.get(k) or 0) for k in ("websites", "api", "upload_only"))
+    return {
+        "websites": websites, "api": api, "upload_only": upload_only,
+        "none": max(0, websites - api - upload_only),
+        "from": _iso(row.get("api_from")), "through": _iso(row.get("api_through")),
+    }
+
 
 # What a page's reading turns on.
 HIGH_SHARE = 0.40    # this much of a page's impressions inside AI answers is "mostly"
@@ -143,7 +183,11 @@ def patterns(cur: Any) -> dict[str, str]:
 
 def google_block(cur: Any, site_url: str | None) -> dict[str, Any]:
     """Times shown in AI answers and clicks from them: the 28 days up to the
-    last imported day, the 28 before, and all search over the same 28."""
+    last day held, the 28 before, and all search over the same 28.
+
+    `imported` means "there are figures", however they arrived; the name is
+    from when an upload was the only way. `source` is 'api' when the sync
+    fetched any of the 28 days, else 'import'."""
     params: dict[str, Any] = {"site": site_url}
     cur.execute(f"SELECT MAX(g.date) AS last FROM gsc_genai_daily g WHERE {_scope('g', site_url)}", params)
     through = (cur.fetchone() or {}).get("last")
@@ -156,7 +200,8 @@ def google_block(cur: Any, site_url: str | None) -> dict[str, Any]:
         SELECT COALESCE(SUM(g.impressions) FILTER (WHERE g.date >= %(start)s), 0) AS impressions,
                COALESCE(SUM(g.clicks)      FILTER (WHERE g.date >= %(start)s), 0) AS clicks,
                SUM(g.impressions) FILTER (WHERE g.date < %(start)s)               AS previous_impressions,
-               SUM(g.clicks)      FILTER (WHERE g.date < %(start)s)               AS previous_clicks
+               SUM(g.clicks)      FILTER (WHERE g.date < %(start)s)               AS previous_clicks,
+               COUNT(*) FILTER (WHERE g.date >= %(start)s AND g.source = 'api')   AS api_days
           FROM gsc_genai_daily g
          WHERE {_scope('g', site_url)} AND g.date >= %(before)s AND g.date <= %(through)s
         """, params)
@@ -170,6 +215,7 @@ def google_block(cur: Any, site_url: str | None) -> dict[str, Any]:
     everything = cur.fetchone() or {}
     return {
         "imported": True, "through": _iso(through), "from": _iso(start),
+        "source": "api" if int(ai.get("api_days") or 0) else "import",
         "impressions": int(ai["impressions"]), "clicks": int(ai["clicks"]),
         "previous_impressions": int(ai["previous_impressions"]) if ai["previous_impressions"] is not None else None,
         "impressions_change": _change(ai["impressions"], ai["previous_impressions"]),
@@ -365,28 +411,52 @@ def reading(share: float | None, clicks_change: float | None, position_change: f
 
 
 def pages_block(cur: Any, site_url: str | None) -> dict[str, Any]:
-    """The latest imported page list, each page set against its ordinary
-    figures for the report's own dates and its clicks a year earlier."""
-    params: dict[str, Any] = {"site": site_url, "n": PAGE_LIMIT}
+    """Pages shown in Google's AI answers, each set against its ordinary
+    figures for the same dates and its clicks a year earlier.
+
+    A website the sync has fetched page rows for (gsc_genai_page_daily) is
+    listed over the 28 days up to its last such day. A website with only an
+    uploaded page list (gsc_genai_pages) is listed from its latest upload,
+    over that file's own dates. `source` says which the list is made of:
+    'api', 'import' or 'mixed'.
+    """
+    params: dict[str, Any] = {"site": site_url, "n": PAGE_LIMIT, "span": PERIOD - 1}
     cur.execute(
         f"""
-        WITH latest AS (
+        WITH last AS (
+            SELECT d.site_url, MAX(d.date) AS through
+              FROM gsc_genai_page_daily d WHERE {_scope('d', site_url)} GROUP BY d.site_url
+        ),
+        latest AS (
             SELECT p.site_url, MAX(p.snapshot_date) AS snapshot_date
-              FROM gsc_genai_pages p WHERE {_scope('p', site_url)} GROUP BY p.site_url
+              FROM gsc_genai_pages p
+             WHERE {_scope('p', site_url)} AND p.site_url NOT IN (SELECT site_url FROM last)
+          GROUP BY p.site_url
         )
-        SELECT p.site_url, p.snapshot_date, p.page, p.impressions, p.clicks
-          FROM gsc_genai_pages p JOIN latest l ON l.site_url = p.site_url AND l.snapshot_date = p.snapshot_date
-      ORDER BY p.impressions DESC, p.page
+        SELECT x.* FROM (
+            SELECT d.site_url, NULL::date AS snapshot_date, MAX(d.page) AS page,
+                   SUM(d.impressions) AS impressions, SUM(d.clicks) AS clicks,
+                   l.through - %(span)s AS lo, l.through AS hi
+              FROM gsc_genai_page_daily d JOIN last l ON l.site_url = d.site_url
+             WHERE d.date BETWEEN l.through - %(span)s AND l.through
+          GROUP BY d.site_url, d.page_hash, l.through
+            UNION ALL
+            SELECT p.site_url, p.snapshot_date, p.page, p.impressions, p.clicks, NULL::date, NULL::date
+              FROM gsc_genai_pages p JOIN latest l ON l.site_url = p.site_url AND l.snapshot_date = p.snapshot_date
+        ) x
+      ORDER BY x.impressions DESC, x.page
          LIMIT %(n)s
         """, params)
     listed = cur.fetchall()
     if not listed:
         return {"imported": False, "rows": []}
 
-    # The dates each site's report covers: its last import's, or failing that
-    # the days of AI figures held for it.
-    ranges: dict[str, tuple[dt.date, dt.date] | None] = {}
-    for site in {r["site_url"] for r in listed}:
+    # The dates each site's list covers. From the sync: the 28 days above.
+    # From an upload: its last import's dates, or failing that the days of AI
+    # figures held for it.
+    ranges: dict[str, tuple[dt.date, dt.date] | None] = {
+        r["site_url"]: (r["lo"], r["hi"]) for r in listed if r["hi"] is not None}
+    for site in {r["site_url"] for r in listed} - set(ranges):
         cur.execute(
             """
             SELECT COALESCE((SELECT i.date_min FROM gsc_imports i WHERE i.kind = 'genai' AND i.site_url = %(s)s
@@ -444,11 +514,13 @@ def pages_block(cur: Any, site_url: str | None) -> dict[str, Any]:
             "position_change": moved, "reading_kind": kind, "reading": sentence,
         })
     spans = [s for s in ranges.values() if s]
+    kinds = {"api" if r["hi"] is not None else "import" for r in listed}
+    snapshots = [r["snapshot_date"] for r in listed if r["snapshot_date"] is not None]
     return {
-        "imported": True, "rows": rows,
+        "imported": True, "rows": rows, "source": kinds.pop() if len(kinds) == 1 else "mixed",
         "from": _iso(min(s[0] for s in spans)) if spans else None,
         "to": _iso(max(s[1] for s in spans)) if spans else None,
-        "snapshot": _iso(max(r["snapshot_date"] for r in listed)),
+        "snapshot": _iso(max(snapshots)) if snapshots else None,
         "thresholds": {"high_share": HIGH_SHARE, "some_share": SOME_SHARE, "drop": DROP, "rank_fell": RANK_FELL},
     }
 
@@ -471,6 +543,7 @@ def build_ai(site_url: str | None = None, today: dt.date | None = None) -> dict[
             "period_days": PERIOD, "from": (end - dt.timedelta(days=PERIOD - 1)).isoformat(), "to": end.isoformat(),
             "google": google_block(cur, site_url),
             "last_import": import_block(cur, site_url, today),
+            "ai_source": source_block(cur, site_url),
             "trend": trend_block(cur, site_url, end),
             "prompts": prompts_block(cur, site_url, end, pats),
             "hidden": hidden_block(cur, site_url, end),

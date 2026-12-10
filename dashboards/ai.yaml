@@ -75,8 +75,8 @@ panels:
       FROM (
         SELECT 1 AS n, 'Google AI click rate, per cent' AS measure,
                ROUND(100.0 * google.clicks / NULLIF(google.impressions, 0), 2) AS value,
-               'Counted by Google for AI Overviews and AI Mode, from the report you upload on the Imports tab. Reaches '
-                 || COALESCE(google.through, 'nothing yet: upload the Generative AI report') || '.' AS meaning
+               'Counted by Google for AI Overviews and AI Mode, fetched with each sync. Reaches '
+                 || COALESCE(google.through, 'nothing yet: run a sync') || '.' AS meaning
         FROM google
         UNION ALL
         SELECT 2, 'LLM-style click rate, per cent',
@@ -178,15 +178,16 @@ panels:
     fallback_empty: true
 
 
-  # ── Google-attributed AI (imported) ───────────────────────────────────────
-  # gsc_genai_daily holds Google's OWN Generative AI report numbers, which the
-  # API doesn't serve — they arrive via the Imports tab (zip exports from the
-  # Search Console UI). Empty until the first import; the regex segments above
-  # are the heuristic view, this is Google's attribution.
+  # ── Google-attributed AI ──────────────────────────────────────────────────
+  # gsc_genai_daily holds Google's OWN AI numbers. Since v0.17.0 the sync
+  # fetches them (API scope generativeAi, from 2026-05-18); earlier days are
+  # there only if the Generative AI report was uploaded on the Imports tab.
+  # The regex segments above are the heuristic view, this is Google's
+  # attribution.
 
   - id: genai_trend
     type: line_chart
-    label: Google-attributed AI impressions per day (imported)
+    label: Google-attributed AI impressions per day
     query: >
       SELECT to_char(g.date, 'YYYY-MM-DD') AS date,
              SUM(g.impressions)::bigint AS impressions
@@ -202,7 +203,7 @@ panels:
 
   - id: genai_vs_segment
     type: table
-    label: Google's AI numbers vs the regex segment (last 90 imported days)
+    label: Google's AI numbers vs the regex segment (last 90 days held)
     # Same days, two lenses: Google's attributed Generative AI totals next to
     # the llm-high-confidence segment. Expect the segment to be smaller — it
     # only sees queries Google names — and differently shaped.
@@ -236,15 +237,27 @@ panels:
 
   - id: genai_top_pages
     type: table
-    label: Top pages in AI results (latest imported snapshot)
+    label: Top pages in AI results (last 28 days; your latest upload until the sync has fetched them)
+    # The sync's dated page rows when there are any, else the uploaded
+    # report's page list (one total over that file's dates).
     query: >
-      SELECT p.page,
-             p.clicks::bigint      AS clicks,
-             p.impressions::bigint AS impressions
-      FROM gsc_genai_pages p
-      JOIN gsc_sites s ON s.site_url = p.site_url AND s.enabled
-      WHERE p.snapshot_date = (SELECT MAX(snapshot_date) FROM gsc_genai_pages)
-      ORDER BY p.impressions DESC
+      SELECT x.page,
+             x.clicks::bigint      AS clicks,
+             x.impressions::bigint AS impressions
+      FROM (
+        SELECT MAX(d.page) AS page, SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions
+        FROM gsc_genai_page_daily d
+        JOIN gsc_sites s ON s.site_url = d.site_url AND s.enabled
+        WHERE d.date > (SELECT MAX(date) FROM gsc_genai_page_daily) - 28
+        GROUP BY d.site_url, d.page_hash
+        UNION ALL
+        SELECT p.page, p.clicks, p.impressions
+        FROM gsc_genai_pages p
+        JOIN gsc_sites s ON s.site_url = p.site_url AND s.enabled
+        WHERE p.snapshot_date = (SELECT MAX(snapshot_date) FROM gsc_genai_pages)
+          AND NOT EXISTS (SELECT 1 FROM gsc_genai_page_daily)
+      ) x
+      ORDER BY x.impressions DESC
       LIMIT 20
     columns:
       - { key: page,        label: Page }

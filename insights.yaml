@@ -316,9 +316,10 @@ queries:
     severity: warning
     fallback_empty: true
     description: >-
-      One of the reports Google keeps out of its API (Generative AI, crawl
-      stats, page indexing) reaches back more than 35 days, or latest links
-      was last uploaded more than 100 days ago. The panels they feed are out
+      One of the reports you upload (crawl stats, page indexing, or
+      Generative AI on a website the sync has not fetched AI figures for)
+      reaches back more than 35 days, or latest links was last uploaded more
+      than 100 days ago. The panels they feed are out
       of date until you download the report from Search Console and drop it
       on the Imports tab.
     sql: |
@@ -326,6 +327,7 @@ queries:
       FROM (
         SELECT g.site_url, 'Generative AI' AS report, (CURRENT_DATE - MAX(g.date)) AS days, 35 AS allowed
         FROM gsc_genai_daily g JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled GROUP BY g.site_url
+        HAVING bool_and(g.source = 'import')
         UNION ALL
         SELECT c.site_url, 'Crawl stats', (CURRENT_DATE - MAX(c.date)), 35
         FROM gsc_crawl_daily c JOIN gsc_sites s ON s.site_url = c.site_url AND s.enabled GROUP BY c.site_url

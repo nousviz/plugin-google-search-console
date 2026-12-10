@@ -195,7 +195,18 @@ tables:
         (the same query recurs daily) — MAX or AVG over a window, never SUM.
 
   gsc_genai_daily:
-    columns: {}   # all columns shared; Google's imported Generative AI daily totals
+    columns:
+      source: >-
+        Where the day came from: 'api' when the sync fetched it (Search
+        Console API, scope generativeAi, from 2026-05-18), 'import' when it
+        was read from an uploaded Generative AI report. A fetched day is
+        never overwritten by an upload.
+      synced_at: When the sync last fetched the day. NULL on an imported day.
+
+  gsc_genai_page_daily:
+    columns:
+      page: The page URL as Google reports it for its AI answers.
+      page_hash: md5 of page; part of the key.
 
   gsc_genai_pages:
     columns:
@@ -438,11 +449,13 @@ sensitive:
 
 not_in_this_data:
   - >-
-    Google's "Generative AI features" report (AI Overviews / AI Mode) is not
-    in the Search Console API — it reaches gsc_genai_daily only when the
-    operator imports the UI's zip export on the Imports tab, so its coverage
-    is whatever has been imported. The regex segments are heuristics over
-    ordinary queries, not Google-attributed AI traffic.
+    Which searches led to Google's AI answers, and where a page ranked
+    inside one. Google's AI figures (gsc_genai_daily, gsc_genai_page_daily)
+    are clicks, impressions and CTR only, by day and by page, from
+    2026-05-18; Google gives no search text and no position for them. Days
+    before 2026-05-18 exist only where the operator imported the UI's zip
+    export. The regex segments are heuristics over ordinary queries, not
+    Google-attributed AI traffic.
   - >-
     Queries Google withholds for privacy or rarity — typically a large share
     of impressions. They exist only in gsc_daily totals as the unattributed

@@ -2,9 +2,10 @@
 /**
  * GscAi — the AI page (v0.12.0), first on the AI & Surfaces tab.
  *
- * Two kinds of number, kept apart on the page: what Google counted (the
- * Generative AI report the user uploads on the Imports tab) and what is
- * guessed from how a search is worded. Four figures, one chart that puts
+ * Two kinds of number, kept apart on the page: what Google counted (its own
+ * AI figures, fetched by the sync since v0.17.0; before that only from a
+ * report the user uploads on the Imports tab) and what is guessed from how a
+ * search is worded. Four figures, one chart that puts
  * Google's AI answers and all search on the same scale, six groups of
  * searches that read like prompts with examples, the pages Google's AI
  * shows with a reading each, and what the page cannot show.
@@ -30,7 +31,8 @@ interface Config {
 }
 
 interface Google {
-  imported: boolean;
+  imported: boolean;          // "there are figures", however they arrived
+  source?: "api" | "import";
   through: string | null;
   from?: string;
   impressions?: number;
@@ -39,6 +41,16 @@ interface Google {
   impressions_change?: number | null;
   ctr?: number | null;
   all_ctr?: number | null;
+}
+
+// Where each website's AI figures come from, counted over the selection.
+interface AiSource {
+  websites: number;
+  api: number;            // the sync has fetched days for these
+  upload_only: number;    // only an uploaded report
+  none: number;
+  from: string | null;
+  through: string | null;
 }
 
 interface LastImport {
@@ -99,11 +111,15 @@ interface Payload {
   to?: string;
   google?: Google;
   last_import?: LastImport;
+  ai_source?: AiSource;
   trend?: { base_week: string | null; has_ai: boolean; weeks: Week[] };
   prompts?: { searches: number; previous: number };
   hidden?: { total: number; named: number; share: number | null };
   groups?: Group[];
-  pages?: { imported: boolean; rows: PageRow[]; from?: string | null; to?: string | null; snapshot?: string | null };
+  pages?: {
+    imported: boolean; rows: PageRow[]; source?: "api" | "import" | "mixed";
+    from?: string | null; to?: string | null; snapshot?: string | null;
+  };
   tracking_rule?: { min_words: number; min_days: number };
 }
 
@@ -216,7 +232,7 @@ function Trend({ weeks, hasAi, baseWeek }: { weeks: Week[]; hasAi: boolean; base
       <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
         <span className="flex items-center gap-2">
           <span className="text-primary" style={{ display: "inline-block", width: 16, height: 2, background: "currentColor" }} />
-          In AI answers{hasAi && lastAi ? `: ${lastAi.ai_index?.toFixed(0)}` : ": not imported yet"}
+          In AI answers{hasAi && lastAi ? `: ${lastAi.ai_index?.toFixed(0)}` : ": no figures yet"}
         </span>
         <span className="flex items-center gap-2">
           <span className="text-amber-400" style={{ display: "inline-block", width: 16, height: 2, background: "currentColor" }} />
@@ -263,7 +279,7 @@ function Trend({ weeks, hasAi, baseWeek }: { weeks: Week[]; hasAi: boolean; base
                     transform: hover > n * 0.6 ? "translateX(calc(-100% - 10px))" : "translateX(10px)" }}>
                   <div className="text-muted-foreground">Week of {day(hovered.week)}</div>
                   <div className="text-foreground tabular-nums">
-                    {hovered.ai === null ? "Not imported for this week" : `${fmt(hovered.ai)} in AI answers (${hovered.ai_index?.toFixed(0) ?? "—"})`}
+                    {hovered.ai === null ? "No AI figures for this week" : `${fmt(hovered.ai)} in AI answers (${hovered.ai_index?.toFixed(0) ?? "—"})`}
                   </div>
                   <div className="text-foreground tabular-nums">
                     {hovered.all === null ? "—" : `${fmt(hovered.all)} all search (${hovered.all_index?.toFixed(0) ?? "—"})`}
@@ -281,8 +297,8 @@ function Trend({ weeks, hasAi, baseWeek }: { weeks: Week[]; hasAi: boolean; base
       <div className={SMALL}>
         Weekly impressions, whole weeks only, both set to 100 in the week of {day(baseWeek)} so their growth can be
         compared on one scale. {hasAi
-          ? "The AI line is Google's own count from the report you import."
-          : "There is no AI line yet: Google's AI figures come only from the report you import."}
+          ? "The AI line is Google's own count."
+          : "There is no AI line yet: it needs one whole week of Google's AI figures."}
       </div>
     </div>
   );
@@ -364,6 +380,8 @@ export default function GscAi(props: CustomWidgetProps) {
   const period = data?.period_days ?? 28;
   const importsPath = config.imports_path ?? "/plugin/google-search-console/imports";
   const stale = li?.imported && typeof li.days_ago === "number" && li.days_ago > 35;
+  const src = data?.ai_source;
+  const fed = !!src && src.api > 0;   // the sync has fetched AI figures for the selection
 
   return (
     <div className="flex flex-col gap-4">
@@ -380,7 +398,7 @@ export default function GscAi(props: CustomWidgetProps) {
           </select>
         </div>
         <div className={SMALL} style={{ flex: "2 1 320px" }}>
-          Two kinds of number on this page: what Google counted in its AI answers, from the report you import,
+          Two kinds of number on this page: what Google counted in its AI answers,
           and what is guessed from how a search is worded. They are never added together.
           {loading && data ? " Loading…" : ""}
         </div>
@@ -413,10 +431,10 @@ export default function GscAi(props: CustomWidgetProps) {
               value={google?.imported ? fmt(google.impressions ?? 0) : "—"}
               muted={!google?.imported}
               sub={google?.imported
-                ? `${period} days to ${day(google.through)}, from Google's own report.${
+                ? `${period} days to ${day(google.through)}, Google's own count.${
                     google.impressions_change === null || google.impressions_change === undefined
                       ? "" : ` ${google.impressions_change >= 0 ? "Up" : "Down"} ${pct(Math.abs(google.impressions_change), 0)} on the ${period} days before.`}`
-                : "Not imported yet. Google's AI figures are not in the API."}
+                : "None yet. They arrive with the next sync."}
             />
             <Figure
               label="Clicks from AI answers"
@@ -424,7 +442,7 @@ export default function GscAi(props: CustomWidgetProps) {
               muted={!google?.imported}
               sub={google?.imported
                 ? `A click rate of ${pct(google.ctr)}, against ${pct(google.all_ctr)} for all search over the same days.`
-                : "Comes with the same report."}
+                : "Comes with the same figures."}
             />
             <Figure
               label="Searches that read like prompts"
@@ -444,15 +462,27 @@ export default function GscAi(props: CustomWidgetProps) {
             <Trend weeks={data.trend?.weeks ?? []} hasAi={!!data.trend?.has_ai} baseWeek={data.trend?.base_week ?? null} />
             <div className="flex flex-wrap items-center gap-3 text-xs"
               style={{ borderTop: "1px solid hsl(var(--border))", paddingTop: 12 }}>
-              <span className={stale || !li?.imported ? "text-amber-400" : "text-muted-foreground"} style={{ flex: "1 1 320px" }}>
-                Google's AI report is not in the API. Download it from Search Console and drop the file in Imports.{" "}
-                {li?.imported
-                  ? `Last import: ${day(li.imported_on)}${li.covers_to ? `, covering up to ${day(li.covers_to)}` : ""}.${stale ? " That is over a month ago." : ""}`
-                  : "Nothing has been imported yet."}
-              </span>
+              {fed ? (
+                <span className="text-muted-foreground" style={{ flex: "1 1 320px" }}>
+                  Google's AI figures arrive with each sync
+                  {src && src.websites > 1 && src.api < src.websites ? ` for ${src.api} of ${src.websites} websites` : ""}
+                  {src?.from && src?.through ? `, ${day(src.from)} to ${day(src.through)}` : ""}.
+                  {" "}Google offers them from 18 May 2026, with no average position and no list of searches.
+                  {src && src.websites > 1 && src.api < src.websites
+                    ? " The other websites get theirs on a coming sync."
+                    : " For earlier days, import Google's report."}
+                </span>
+              ) : (
+                <span className={stale || !li?.imported ? "text-amber-400" : "text-muted-foreground"} style={{ flex: "1 1 320px" }}>
+                  Google's AI figures arrive with the next sync, back to 18 May 2026.{" "}
+                  {li?.imported
+                    ? `Until then this page shows the report you imported on ${day(li.imported_on)}${li.covers_to ? `, covering up to ${day(li.covers_to)}` : ""}.`
+                    : "If a sync has run on this version and this line has not changed, Google refused the request: see the sync's log."}
+                </span>
+              )}
               <a href={importsPath}
                 className="h-9 px-3 rounded-md border border-border bg-background text-sm text-foreground hover:bg-secondary/30 flex items-center">
-                {li?.imported ? "Import the latest" : "Import the report"}
+                {fed ? "Import earlier days" : li?.imported ? "Import the latest" : "Import the report"}
               </a>
             </div>
           </div>
@@ -533,13 +563,15 @@ export default function GscAi(props: CustomWidgetProps) {
             <div className={HEADING}>Pages Google's AI shows</div>
             {!pages?.imported ? (
               <Empty>
-                This list comes from the Generative AI report. Import it on the Imports tab and each page appears here
-                with how much of its visibility is inside an AI answer.
+                No pages yet. They arrive with the next sync: each page Google shows in its AI answers appears here
+                with how much of its visibility is inside one.
               </Empty>
             ) : (
               <>
                 <div className={SMALL}>
-                  From Google's report{pages.from && pages.to ? `, ${day(pages.from)} to ${day(pages.to)}` : ""}. The share
+                  {pages.source === "import" ? "From the report you imported" : "Google's own count"}
+                  {pages.from && pages.to ? `, ${day(pages.from)} to ${day(pages.to)}` : ""}
+                  {pages.source === "mixed" ? " (each website over its own dates)" : ""}. The share
                   is how much of a page's visibility now happens inside an AI answer. Clicks are set against the same
                   dates a year earlier. A high share with falling clicks is the page being read by the AI instead of
                   visited.

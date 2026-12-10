@@ -32,6 +32,7 @@ from nousviz_sdk import get_credential, get_pg_conn, DictCursor, log_event
 from nousviz_sdk.settings import get_connection_field
 
 from google_search_console_client import (
+    PLATFORM_PREFIX,
     GscClient,
     GscCredentialError,
     parse_service_account,
@@ -244,7 +245,38 @@ def text_hash(value: str) -> str:
 
 
 def site_type_for(site_url: str) -> str:
+    if site_url.startswith(PLATFORM_PREFIX):
+        return "platform"
     return "domain" if site_url.startswith("sc-domain:") else "url_prefix"
+
+
+PLATFORMS = ("youtube", "instagram", "tiktok", "x")
+
+
+def platform_for(entry: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(platform, handle) of a sites.list entry; (None, None) for a website.
+
+    Google sends `platformProperty: {platform, handle}` on a social profile.
+    The platform is stored lowercase whichever case Google used (its reference
+    says "tiktok", its discovery document TIKTOK). When the object is missing
+    on an address that is plainly a profile, the platform is read from the
+    address itself (`sc-creator-profile:tiktok.com/user/name`); an address
+    that names no known platform is stored with platform NULL and still
+    treated as a profile.
+    """
+    site_url = str(entry.get("siteUrl") or "")
+    if not site_url.startswith(PLATFORM_PREFIX):
+        return None, None
+    info = entry.get("platformProperty")
+    info = info if isinstance(info, dict) else {}
+    platform = str(info.get("platform") or "").strip().lower() or None
+    handle = str(info.get("handle") or "").strip()[:200] or None
+    if platform not in PLATFORMS:
+        host = site_url[len(PLATFORM_PREFIX):].split("/", 1)[0].lower()
+        platform = next(
+            (p for p in PLATFORMS if host in (f"{p}.com", f"www.{p}.com")), None
+        )
+    return platform, handle
 
 
 # ── Branded classification ──────────────────────────────────────────────────
@@ -290,6 +322,11 @@ def default_brand_pattern(site_url: str) -> str:
     branded would quietly move real SEO traffic into the brand bucket. Only the
     operator knows their brand variants; the default is a starting point.
     """
+    if site_url.startswith(PLATFORM_PREFIX):
+        # A social profile's address names the platform, not the brand
+        # ("tiktok.com/user/..."): a pattern taken from it would mark every
+        # search for the platform as a brand search. Left for the owner.
+        return ""
     host = re.sub(r"^(sc-domain:|[a-z][a-z0-9+.-]*://)", "", site_url.strip().lower())
     host = host.split("/", 1)[0].split(":", 1)[0]
     if host.startswith("www."):
@@ -480,36 +517,49 @@ def discover_properties(client: GscClient) -> dict[str, Any]:
     limit), so a key that sees a large portfolio must not silently queue
     hours of backfill — beyond the threshold, new properties arrive disabled
     and the operator switches on the ones they want.
+
+    A social profile (v0.17.0) always arrives disabled, whatever the count:
+    its figures are not a website's, and an enabled property is added into
+    every "all websites" total.
     """
     entries = client.list_sites()
 
     if not entries:
         return {"total": 0, "new": 0, "sites": []}
 
-    enable_new = len(entries) <= MAX_AUTO_ENABLED
+    # Counted over websites: a profile never switches itself on, so it must
+    # not push three websites over the limit either.
+    websites = [e for e in entries if site_type_for(e["siteUrl"]) != "platform"]
+    enable_new = len(websites) <= MAX_AUTO_ENABLED
     new_count = 0
     with get_pg_conn() as conn:
         cur = conn.cursor()
         for entry in entries:
             site_url = entry["siteUrl"]
+            site_type = site_type_for(site_url)
+            platform, handle = platform_for(entry)
             cur.execute(
                 """
                 INSERT INTO gsc_sites (
                     site_url, site_type, permission_level, last_discovered_at,
-                    enabled
+                    enabled, platform, handle
                 )
-                VALUES (%s, %s, %s, now(), %s)
+                VALUES (%s, %s, %s, now(), %s, %s, %s)
                 ON CONFLICT (site_url) DO UPDATE SET
                     site_type          = EXCLUDED.site_type,
                     permission_level   = EXCLUDED.permission_level,
+                    platform           = EXCLUDED.platform,
+                    handle             = EXCLUDED.handle,
                     last_discovered_at = now()
                 RETURNING (xmax = 0) AS inserted
                 """,
                 (
                     site_url,
-                    site_type_for(site_url),
+                    site_type,
                     entry.get("permissionLevel"),
-                    enable_new,
+                    enable_new and site_type != "platform",
+                    platform,
+                    handle,
                 ),
             )
             row = cur.fetchone()
@@ -546,6 +596,8 @@ def list_properties(enabled_only: bool = False) -> list[dict[str, Any]]:
             SELECT
                 s.site_url,
                 s.site_type,
+                s.platform,
+                s.handle,
                 s.permission_level,
                 s.enabled,
                 s.last_synced_at,
@@ -725,5 +777,7 @@ __all__ = [
     "set_property_enabled",
     "set_site_state",
     "site_type_for",
+    "platform_for",
+    "PLATFORMS",
     "text_hash",
 ]
