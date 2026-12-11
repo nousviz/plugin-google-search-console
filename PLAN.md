@@ -1785,3 +1785,24 @@ message, log entry, file:line). Why this needs fixing now vs later.
 - Bullet 1
 \```
 -->
+
+## v0.17.1 — say what v0.17.0 added, where a new reader looks first
+
+**Ticket.** v0.17.0 brought Google's AI figures in with the sync and
+recognised social profiles, but the top of the README still opens as it did
+before, and the two columns the release added to `gsc_sites` (`platform`,
+`handle`) have no description in `semantics.yaml` (the semantic score script
+lists both).
+
+**Plan.**
+
+1. README opening: name the AI figures and social profiles, and add
+   "Switching a social profile on" under step 4.
+2. `semantics.yaml`: describe `gsc_sites.platform` and `gsc_sites.handle`,
+   and say that `site_type` can be "platform".
+3. `plugin.yaml`: version 0.17.1, and the short description names the AI
+   figures. No code, no migration, no widget change.
+
+**Test plan.** Semantic score script reports 166/166 columns described;
+smoke test, manifest validation and preflight pass. Nothing to check in a
+browser: no page changes.

@@ -5,6 +5,13 @@ key; the plugin finds every property that account can read and syncs clicks,
 impressions, CTR and average position nightly — as daily totals and broken down
 by query, landing page, device and country.
 
+Since v0.17.0 the sync also brings in **Google's own AI figures**: how often
+your pages were shown in AI Overviews, AI Mode and Discover's AI features, and
+the clicks from them, per day and per page, back to 18 May 2026. No upload is
+needed. Alongside them: Google's branded split, visual search (Lens, Circle to
+Search), hourly history Google discards, and **social profiles** (YouTube,
+Instagram, TikTok, X) verified in Search Console.
+
 | | |
 |---|---|
 | **Slug** | `google-search-console` |
@@ -111,6 +118,13 @@ a large portfolio at once queues all of it.
 A YouTube, Instagram, TikTok or X profile verified in Search Console is
 listed too, named as a profile. It always arrives switched off, so its
 figures are never added into your website totals unasked.
+
+**Switching a social profile on.** On the Properties tab, find the row whose
+type reads like "TikTok profile (@handle)" and click its **Off** button; it
+turns to **On** and the next sync fetches it. A profile only appears if the
+key from step 1 can read it in Search Console. Google has not said whether a
+service account can be added to a profile, so an empty list here can mean
+Google does not allow it yet.
 
 ### 5. Run the first sync
 
