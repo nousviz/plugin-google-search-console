@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.17.1] — What 0.17.0 added, said up front
+
+_In progress._
+
 ## [0.17.0] — Google's AI figures arrive with the sync
 
 Google opened two things in its Search Console API on 9 December 2026. This
