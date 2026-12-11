@@ -10,15 +10,16 @@
 
 name: google-search-console
 display_name: Google Search Console
-version: 0.17.0
+version: 0.17.1
 description: >
   Search Console performance data in NousViz. Drop in a Google service-account
   key and the plugin discovers every property that account can read, then syncs
   clicks, impressions, CTR and average position nightly — as daily totals and
   broken down by query, landing page, device and country. Spots AI/LLM-style
-  search traffic with regex query segments, tracks visual search (Lens /
-  Circle to Search), search appearance types, Google's own branded split, and
-  accumulates hourly history Google discards. Includes a striking-distance
+  search traffic with regex query segments, brings in Google's own AI figures
+  (AI Overviews, AI Mode, Discover's AI features) with each sync, tracks
+  visual search (Lens / Circle to Search), search appearance types, Google's
+  own branded split, and accumulates hourly history Google discards. Includes a striking-distance
   report for queries ranking 4-20.
 
 license: MIT

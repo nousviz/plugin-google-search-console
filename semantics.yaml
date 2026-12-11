@@ -61,9 +61,17 @@ tables:
       id: Internal numeric id for the property row (BIGSERIAL primary key).
       site_type: >-
         "domain" for sc-domain: properties (whole domain, all subdomains and
-        protocols) or "url_prefix" for URL-prefix properties. Some API
-        features (Google's branded classification) only cover domain
-        properties with sufficient volume.
+        protocols), "url_prefix" for URL-prefix properties, or "platform" for
+        a social profile (sc-creator-profile: address). Some API features
+        (Google's branded classification) only cover domain properties with
+        sufficient volume.
+      platform: >-
+        For a social profile only: youtube, instagram, tiktok or x. NULL for
+        a website. A profile is not a website: do not add its clicks or
+        impressions into website totals.
+      handle: >-
+        For a social profile only: the account's handle on that platform, as
+        Google reports it. NULL for a website.
       permission_level: >-
         The access level Google reports for the connected service account on
         this property: siteOwner, siteFullUser or siteRestrictedUser.

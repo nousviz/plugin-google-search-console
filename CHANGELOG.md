@@ -8,7 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [0.17.1] — What 0.17.0 added, said up front
 
-_In progress._
+No change to what the plugin does. Nothing to do after updating.
+
+### Changed
+
+- The README now opens with what v0.17.0 added, and says how to switch a
+  social profile on (Properties tab, the profile's Off button).
+- `semantics.yaml` describes the two columns v0.17.0 added to `gsc_sites`
+  (`platform`, `handle`), so an agent reading the data knows a social profile
+  is not a website.
 
 ## [0.17.0] — Google's AI figures arrive with the sync
 
