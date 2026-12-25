@@ -26,6 +26,7 @@ interface Config {
 interface Option {
   value: string;
   label: string;
+  also?: string[];   // what else a person might type for it
 }
 
 interface Field {
@@ -48,6 +49,7 @@ interface Question {
   type: "text" | "choice" | "multi" | "list" | "group" | "records" | "linked";
   options?: Option[];
   item?: "url" | "domain" | "code" | "text";
+  max_items?: number;
   fields?: Field[];
   max_length?: number;
   href?: string;
@@ -106,9 +108,31 @@ function buttonClass(active: boolean): string {
 const PLACEHOLDER: Record<string, string> = {
   url: "/guides/your-page",
   domain: "example.com",
-  code: "country code, for example can",
+  code: "Type a country, for example Canada",
   text: "",
 };
+
+// Lower case, no accents: "turk" finds Türkiye.
+const plain = (text: string): string => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+/** Up to `limit` choices matching what was typed: an exact code or other
+ *  spelling first ("uk" is the United Kingdom before it is Ukraine), then
+ *  names that start with it, then other spellings that do, then names with
+ *  a word that starts with it. */
+function matching(options: Option[], typed: string, taken: string[], limit: number): Option[] {
+  const q = plain(typed);
+  if (!q) return [];
+  const open = options.filter((o) => !taken.includes(String(o.value)));
+  const tests: Array<(o: Option) => boolean> = [
+    (o) => String(o.value).toLowerCase() === q || (o.also ?? []).includes(q) || plain(String(o.label)) === q,
+    (o) => plain(String(o.label)).startsWith(q),
+    (o) => q.length >= 3 && (o.also ?? []).some((a) => a.startsWith(q)),
+    (o) => plain(String(o.label)).split(/[^a-z0-9]+/).some((word) => word.startsWith(q)),
+  ];
+  const found: Option[] = [];
+  for (const test of tests) for (const o of open) if (!found.includes(o) && test(o)) found.push(o);
+  return found.slice(0, limit);
+}
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -244,15 +268,25 @@ function QuestionCard({ question, stored, suggestions, onSave }: {
       setAdding("");
     };
     const open = suggestions.filter((s) => typeof s.value === "string" && !items.includes(s.value));
+    // A list of codes is picked from the choices the endpoint sends, never
+    // typed in: what is typed only searches them.
+    const choices = question.item === "code" ? (question.options ?? []) : null;
+    const named = (item: string): string =>
+      String(choices?.find((o) => String(o.value) === item)?.label ?? (choices ? item.toUpperCase() : item));
+    const limit = question.max_items ?? 0;
+    const full = limit > 0 && items.length >= limit;
+    const found = choices ? matching(choices, adding, items, 8) : [];
+    const take = (value: string) => { if (!full) add(value); };
     body = (
       <div className="flex flex-col gap-2">
         {items.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {items.map((item) => (
               <span key={item} className="bg-background border border-border rounded-md text-sm text-foreground flex items-center"
+                title={choices ? item.toUpperCase() : undefined}
                 style={{ paddingLeft: 10, height: 32, gap: 4, maxWidth: "100%" }}>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item}</span>
-                <button type="button" aria-label={`Remove ${item}`} className="text-muted-foreground hover:text-foreground"
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{named(item)}</span>
+                <button type="button" aria-label={`Remove ${named(item)}`} className="text-muted-foreground hover:text-foreground"
                   style={{ width: 28, height: 30 }} onClick={() => setDraft(items.filter((i) => i !== item))}>
                   ×
                 </button>
@@ -260,20 +294,51 @@ function QuestionCard({ question, stored, suggestions, onSave }: {
             ))}
           </div>
         )}
-        <div className="flex gap-2" style={{ maxWidth: 480 }}>
-          <input id={base} aria-label={`Add to: ${question.label}`} className={INPUT} type="text"
-            placeholder={PLACEHOLDER[question.item ?? "text"]} value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(adding); } }} />
-          <button type="button" className={buttonClass(false)} disabled={!adding.trim()} onClick={() => add(adding)}>Add</button>
-        </div>
-        {open.length > 0 && (
+        {choices ? (
+          <div className="flex flex-col gap-2">
+            <div className="flex gap-2 items-center" style={{ maxWidth: 480 }}>
+              <input id={base} aria-label={`Find a country to add to: ${question.label}`} className={INPUT} type="text"
+                autoComplete="off" disabled={full}
+                placeholder={full ? `That is all ${limit}. Remove one to add another.` : PLACEHOLDER.code} value={adding}
+                onChange={(e) => setAdding(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") { e.preventDefault(); if (found.length > 0) take(String(found[0].value)); }
+                  if (e.key === "Escape") setAdding("");
+                }} />
+              {limit > 0 && <span className={SMALL} style={{ whiteSpace: "nowrap" }}>{items.length} of {limit}</span>}
+            </div>
+            {adding.trim() !== "" && !full && (
+              found.length > 0 ? (
+                <div className="flex flex-wrap gap-2" role="listbox" aria-label="Matching countries">
+                  {found.map((o, n) => (
+                    <button key={String(o.value)} type="button" role="option" aria-selected={n === 0}
+                      className={buttonClass(n === 0)} title={n === 0 ? "Enter adds this one" : undefined}
+                      onClick={() => take(String(o.value))}>
+                      + {o.label} <span className="text-muted-foreground">· {String(o.value).toUpperCase()}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className={SMALL}>No country matches “{adding.trim()}”. Try the start of its name.</div>
+              )
+            )}
+          </div>
+        ) : (
+          <div className="flex gap-2" style={{ maxWidth: 480 }}>
+            <input id={base} aria-label={`Add to: ${question.label}`} className={INPUT} type="text"
+              placeholder={PLACEHOLDER[question.item ?? "text"]} value={adding}
+              onChange={(e) => setAdding(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(adding); } }} />
+            <button type="button" className={buttonClass(false)} disabled={!adding.trim()} onClick={() => add(adding)}>Add</button>
+          </div>
+        )}
+        {open.length > 0 && !full && (
           <div className="flex flex-col gap-1">
             <div className={SMALL}>Suggested from your data. Click to add.</div>
             <div className="flex flex-wrap gap-2">
               {open.map((s) => (
                 <button key={String(s.value)} type="button" className={buttonClass(false)} title={s.why}
-                  onClick={() => add(String(s.value))} style={{ height: "auto", minHeight: 36, paddingTop: 4, paddingBottom: 4, textAlign: "left" }}>
+                  onClick={() => take(String(s.value))} style={{ height: "auto", minHeight: 36, paddingTop: 4, paddingBottom: 4, textAlign: "left" }}>
                   + {s.label}{s.why ? <span className="text-muted-foreground"> · {s.why}</span> : null}
                 </button>
               ))}

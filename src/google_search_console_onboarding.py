@@ -33,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from nousviz_sdk import get_pg_conn, DictCursor
 
+from google_search_console_countries import country_name, country_options, find_country
+
 # ═════════════════════════════════════════════════════════════════════════════
 # THE ENGINE — nothing below this line, down to the next banner, is specific
 # to Search Console.
@@ -86,6 +88,8 @@ def load_definition(path: Path | None = None) -> dict[str, Any]:
             raise ValueError(f"onboarding.yaml: {qid}: needs options")
         if q["type"] == "list" and q.get("item", "text") not in ITEM_KINDS:
             raise ValueError(f"onboarding.yaml: {qid}: unknown item '{q.get('item')}'")
+        if q["type"] == "list" and q.get("item") == "code":
+            q["options"] = country_options()    # what the box offers to pick from
         if q["type"] in ("group", "records"):
             fields = q.get("fields") or []
             if not fields:
@@ -166,9 +170,11 @@ def _clean_item(kind: str, value: Any) -> str | None:
             raise OnboardingError(f"'{text[:60]}' has to be a path starting with / or a full address.")
         return text
     if kind == "code":
-        code = text.lower()
-        if not re.match(r"^[a-z]{2,3}$", code):
-            raise OnboardingError(f"'{text[:20]}' is not a country code.")
+        # Stored as the three-letter code the data uses, whatever was given:
+        # a name, or a code of either length.
+        code = find_country(text)
+        if code is None:
+            raise OnboardingError(f"'{text[:40]}' is not a country we know. Pick it from the list.")
         return code
     return text[:200]
 
@@ -294,6 +300,8 @@ def _say(question: dict[str, Any], value: Any) -> str:
         return labels.get(str(value), str(value))
     if kind == "multi":
         return ", ".join(labels.get(str(v), str(v)) for v in value)
+    if kind == "list" and question.get("item") == "code":
+        return ", ".join(f"{country_name(v)} ({v})" for v in value)
     if kind == "list":
         return ", ".join(str(v) for v in value)
     if kind == "group":
@@ -422,7 +430,7 @@ def suggest_top_countries(cur: Any, site_url: str) -> list[dict[str, Any]]:
     )
     rows = cur.fetchall()
     total = sum(int(r["clicks"]) for r in rows) or 1
-    return [{"value": r["country"], "label": r["country"].upper(), "why": f"{int(r['clicks']) / total * 100:.0f}% of clicks"}
+    return [{"value": r["country"], "label": country_name(r["country"]), "why": f"{int(r['clicks']) / total * 100:.0f}% of clicks"}
             for r in rows if int(r["clicks"]) / total >= 0.05][:8]
 
 

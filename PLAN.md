@@ -1892,3 +1892,45 @@ instance, in a browser:
 - [ ] After a sync the newest day is in every section.
 - [ ] Explorer, pages: the section filter narrows the list.
 - [ ] No errors in the browser console.
+
+---
+
+## v0.18.1 — Onboarding: pick countries from a list, not by typing a code
+
+**Ticket.** "Which countries matter?" takes free text and wants ISO 3166-1
+alpha-3 codes. An owner typed country names ("canada", "united states"); the
+chips were accepted in the browser and the whole answer was refused at Save
+with "'canada' is not a country code", after eighteen had been entered. Two
+more traps in the same question: a two-letter code ("ca") passes the check
+(`^[a-z]{2,3}$`) but never matches stored data, which is alpha-3, so the
+markets alert built on this answer stays empty without saying why; and the
+limit of 12 is only reported at Save.
+
+**Plan.**
+
+1. `src/google_search_console_countries.py`: the country list (alpha-3,
+   name, alpha-2, other names), generated once from the names the Overview
+   map already uses (`widget/world_map.ts`) and the ISO 3166-1 table, with
+   `find_country(text)` taking a code of either length or a name.
+2. Engine: a `code` item is stored as the alpha-3 code `find_country` gives,
+   so "Canada", "ca" and "CAN" all become `can`; anything else is refused by
+   name. Questions with `item: code` carry the list as `options`. The brief
+   and the suggestions say the country's name.
+3. Widget: for a `code` list the box searches the list by name or code and
+   offers matches to click; Enter takes the first. Nothing typed is added as
+   it stands. Chips show the name. The count against the limit is shown and
+   adding stops at the limit.
+4. `onboarding.yaml`: the limit goes from 12 to 30.
+
+No migration: answers are stored as before. An answer saved earlier with a
+two-letter code is shown as typed and becomes alpha-3 the next time the
+question is saved.
+
+**Test plan.** `tests/test_onboarding.py`: names, both code lengths and
+other names resolve; unknown text is refused; the Python list has the same
+codes and names as `widget/world_map.ts`; suggestions and the brief carry
+names. In a browser: typing "can" offers Canada; clicking adds a "Canada"
+chip; typing "zzzz" offers nothing and Enter adds nothing; a suggested
+country adds by click; Save succeeds; the chips survive a reload; the 31st
+country cannot be added.
+

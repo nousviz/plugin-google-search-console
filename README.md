@@ -380,6 +380,10 @@ optional questions per website:
 | What happened that the numbers will not explain? | Markers on the Overview chart |
 | Who do you compete with in search? | Stored for agents; this plugin cannot measure them |
 
+Countries are picked from a list: type part of a name or a code and click a
+match. Through the API a name ("Canada") or a two-letter code ("ca") is
+accepted too, and stored as the three-letter code the data uses ("can").
+
 Money pages are suggested from your top pages, countries from your traffic,
 and events from the weeks where clicks jumped or fell by 30% or more against
 the four weeks before. The answers are assembled into a short brief, shown at
