@@ -15,7 +15,7 @@ Instagram, TikTok, X) verified in Search Console.
 | | |
 |---|---|
 | **Slug** | `google-search-console` |
-| **Storage** | Postgres (22 tables, `gsc_` prefix) |
+| **Storage** | Postgres (24 tables, `gsc_` prefix) |
 | **Schedule** | Nightly, 03:40 UTC |
 | **Minimum core** | NousViz v0.9.5.3 |
 | **Runtime deps** | none beyond the host's `httpx` + `cryptography` |
@@ -288,6 +288,43 @@ Google supplies the numbers; only you know what you changed and when.
 Logged changes also appear as markers on the Overview chart. The log lives in
 `gsc_changes`; removing a change removes its marker.
 
+### The Sections tab
+
+The Overview says clicks or impressions moved. This tab says which part of
+the website moved, and whether it was one page or many.
+
+- **Sections** — a section is a name and a piece of the page address:
+  `/blog/`, `/reviews/`. A page goes to the first section in your list that
+  matches it; whatever is left is **Other**, so the rows always add up to the
+  website's page total. "Manage sections" adds, edits, reorders, switches off
+  and deletes them, and shows what a pattern matches before you save. The
+  first folder of your addresses is offered as a ready-made section. A
+  pattern is looked for anywhere in the address, ignoring case; plain text
+  works, and so does a regular expression. Any change re-sorts every stored
+  day, not only new ones.
+- **Section by section** — clicks or impressions for 28 days or 3 months
+  against the period before: the total, the change, a line per day, how many
+  pages were shown, and how many rose, fell, are new or are gone.
+- **What happened**, in one sentence per section: **one page** (a single
+  page is half the gain or more), **a few pages** (the top five are), or
+  **across the section**, with the typical page's change, for example
+  "112 pages rose and 28 fell; the typical page moved by +43%", adding the
+  top five's share when a few pages did a good part of it. A total that
+  moved less than 5% is steady, and the sentence says so when pages inside
+  it went both ways.
+- **Inside a section** — select one to list the pages that gained most and
+  lost most, with before, now, position and the likely reason. Each opens in
+  a new tab.
+- **Single pages that moved most, across the website**, each with its
+  section.
+
+Sections are per website. The typical change is the median over pages shown
+in both periods that average at least 5 clicks, or 50 impressions, a period;
+with fewer than five such pages none is given. The same totals are in
+`gsc_section_daily` for the Data Explorer, alerts and agents.
+
+To run the checks for this: `python tests/test_sections.py`.
+
 ### The AI & Surfaces tab
 
 It opens with a page of its own (v0.12.0), then the tables it always had.
@@ -480,7 +517,10 @@ is planned.
 sort and page through the results, optionally narrowed to branded or
 non-branded queries. Search and sort happen server-side. Prefix the search
 with `re:` for a case-insensitive regex (e.g. `re:^(what|how|why)\y`), and
-filter by any saved segment with `segment=seg:<id>`.
+filter by any saved segment with `segment=seg:<id>`. Looking at pages of a
+website that has sections, a **Section** filter narrows the list to one.
+
+**Sections** — described under "The Sections tab" above.
 
 **Properties** — every property the service account can read, its permission
 level, its brand terms, how much history is stored, its last sync result, and
@@ -533,6 +573,8 @@ add yourself):
 | `gsc_segments` | query segment definition | ~6 + your own |
 | `gsc_segment_daily` | property × day × segment | ~6/day/property |
 | `gsc_query_page` | property × search × page, one 90-day window, replaced each sync | up to 50,000/property in all |
+| `gsc_sections` | property × section | a handful/property |
+| `gsc_section_daily` | property × day × section | 1 per section/day |
 | `gsc_sync_state` | per-property sync watermark | one per property |
 | `gsc_genai_daily` | property × day, Google's AI figures (synced from 18 May 2026; earlier days imported) | 1/day/property |
 | `gsc_genai_page_daily` | property × day × page shown in Google's AI answers | up to the page cap/day/property |

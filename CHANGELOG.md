@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.18.0] — Sections: which part of the site moved, and was it one page or many
+
+After updating, restart the API so the new routes are in every worker, and
+trust the plugin's widgets again if asked. Nothing is fetched from Google
+for this: it reads the pages already stored.
+
+### Added
+
+- **A Sections tab.** Group a website's pages by a piece of their address
+  (blog, reviews, listings) and see, for clicks or impressions over 28 days
+  or 3 months against the period before, what each section did: the total,
+  the change, a line per day, the number of pages, and how many rose, fell,
+  are new or are gone. A page goes to the first section that matches it and
+  the rest are "Other", so sections add up to the website's page total.
+- **One page or many.** Each section carries one sentence: one page is half
+  the gain or more, a few pages are, or the change is across the section,
+  with the typical page's change. A steady total with pages going both ways
+  inside it is called out.
+- **Inside a section.** Select one for the pages that gained most and lost
+  most, with before, now, position and the likely reason. The same two lists
+  are given across the whole website, each page with its section.
+- **Suggested sections.** The folders your addresses start with are offered
+  as ready-made sections; the form shows what a pattern matches before
+  anything is saved.
+- **A Section filter in the Explorer**, for pages of a website that has
+  sections.
+- Two tables, `gsc_sections` and `gsc_section_daily` (migration 009), kept
+  up to date by the sync, for the Data Explorer, alerts and agents.
+
 ## [0.17.1] — What 0.17.0 added, said up front
 
 No change to what the plugin does. Nothing to do after updating.

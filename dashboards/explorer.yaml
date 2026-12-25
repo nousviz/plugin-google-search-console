@@ -16,6 +16,7 @@ panels:
     config:
       endpoint: "/api/plugins/google-search-console/explore"
       filters_endpoint: "/api/plugins/google-search-console/explore/filters"
+      sections_endpoint: "/api/plugins/google-search-console/sections/options"
       page_size: 50
       default_days: 28
       default_dimension: query

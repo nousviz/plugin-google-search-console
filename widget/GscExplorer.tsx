@@ -20,6 +20,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 interface Config {
   endpoint: string;
   filters_endpoint: string;
+  /** Sections of one website; leave out to hide the section filter. */
+  sections_endpoint?: string;
   page_size?: number;
   default_days?: number;
   default_dimension?: string;
@@ -113,6 +115,10 @@ export default function GscExplorer(props: CustomWidgetProps) {
   // Branded filter. Queries only: a landing page serves both kinds of search,
   // so there's nothing to classify, and the API rejects the combination.
   const [segment, setSegment] = useState<Segment>("all");
+  // Section filter. Pages only, and only for a website that has sections
+  // (set up in the Sections tab).
+  const [section, setSection] = useState<number | null>(null);
+  const [sections, setSections] = useState<Array<{ id: number; label: string }>>([]);
 
   const [data, setData] = useState<ExploreResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -140,6 +146,28 @@ export default function GscExplorer(props: CustomWidgetProps) {
     };
   }, [config.filters_endpoint, sdk]);
 
+  // Sections belong to one website: read them again when it changes, and
+  // drop a choice that belonged to the last one.
+  const sectionsEndpoint = config.sections_endpoint;
+  useEffect(() => {
+    setSection(null);
+    setSections([]);
+    if (!sectionsEndpoint || !site) return;
+    let cancelled = false;
+    sdk
+      .apiFetch(`${sectionsEndpoint}?${new URLSearchParams({ site_url: site }).toString()}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((payload: { rows?: Array<{ id: number; label: string }> }) => {
+        if (!cancelled) setSections(payload.rows ?? []);
+      })
+      .catch(() => {
+        // The filter is an extra: without the list the Explorer still works.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sectionsEndpoint, site, sdk]);
+
   // Debounce the search box: one request per pause in typing, not per keypress.
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -161,8 +189,9 @@ export default function GscExplorer(props: CustomWidgetProps) {
     });
     if (search) params.set("search", search);
     if (dimension === "query" && segment !== "all") params.set("segment", segment);
+    if (dimension === "page" && section !== null) params.set("section", String(section));
     return params.toString();
-  }, [site, dimension, days, sort, sortDir, pageSize, page, search, segment]);
+  }, [site, dimension, days, sort, sortDir, pageSize, page, search, segment, section]);
 
   useEffect(() => {
     if (!site) {
@@ -312,6 +341,35 @@ export default function GscExplorer(props: CustomWidgetProps) {
                   }}
                 >
                   {sg.label}
+                </button>
+              ))}
+            </>
+          )}
+
+          {dimension === "page" && sections.length > 0 && (
+            <>
+              <span className="text-xs text-muted-foreground px-2">Section</span>
+              <button
+                type="button"
+                className={buttonClass(section === null)}
+                onClick={() => {
+                  setSection(null);
+                  setPage(0);
+                }}
+              >
+                All
+              </button>
+              {sections.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={buttonClass(s.id === section)}
+                  onClick={() => {
+                    setSection(s.id);
+                    setPage(0);
+                  }}
+                >
+                  {s.label}
                 </button>
               ))}
             </>

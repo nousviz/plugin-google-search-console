@@ -1,0 +1,52 @@
+# dashboards/sections.yaml — which part of the site moved (v0.18.0)
+#
+# One custom widget: defining a section is a write with a preview, and
+# opening a section to see its pages is interaction; declarative panels do
+# neither.
+#
+# The table below it is plain SQL, so each section's totals are visible
+# before the operator has trusted the plugin's widgets.
+
+title: Search Console Sections
+db_engine: postgres
+refresh_seconds: 300
+
+panels:
+  - id: gsc_sections
+    type: custom
+    component: GscSections
+    config:
+      endpoint: "/api/plugins/google-search-console/sections"
+      sites_endpoint: "/api/plugins/google-search-console/explore/filters"
+
+  - id: section_totals
+    type: table
+    label: Sections, last 28 days stored
+    query: >
+      WITH latest AS (
+        SELECT site_url, MAX(date) AS last_day FROM gsc_section_daily GROUP BY site_url
+      )
+      SELECT g.site_url AS property,
+             g.label AS section,
+             COALESCE(SUM(d.clicks), 0)::bigint AS clicks,
+             COALESCE(SUM(d.impressions), 0)::bigint AS impressions,
+             ROUND(100.0 * SUM(d.clicks) / NULLIF(SUM(d.impressions), 0), 2) AS ctr_pct,
+             ROUND(SUM(d.position_weighted) / NULLIF(SUM(d.impressions), 0), 1) AS avg_position,
+             COALESCE(MAX(d.pages), 0)::int AS pages_most_in_a_day
+      FROM gsc_sections g
+      JOIN gsc_sites s ON s.site_url = g.site_url AND s.enabled
+      LEFT JOIN latest l ON l.site_url = g.site_url
+      LEFT JOIN gsc_section_daily d
+        ON d.section_id = g.id AND d.date > l.last_day - 28
+      WHERE g.enabled
+      GROUP BY g.site_url, g.id, g.label, g.priority
+      ORDER BY g.site_url, g.priority, g.id
+    columns:
+      - { key: property,            label: Property }
+      - { key: section,             label: Section }
+      - { key: clicks,              label: Clicks,      type: number }
+      - { key: impressions,         label: Impressions, type: number }
+      - { key: ctr_pct,             label: "CTR %",     type: number }
+      - { key: avg_position,        label: Avg pos,     type: number }
+      - { key: pages_most_in_a_day, label: Pages,       type: number }
+    fallback_empty: true

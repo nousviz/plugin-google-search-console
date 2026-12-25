@@ -53,6 +53,13 @@ questions:
       - Never sums across appearance values to compare with daily totals, because appearances overlap.
       - A sudden per-type drop suggests lost structured-data eligibility and names the type.
 
+  - question: My impressions jumped this month. Was it one page or the whole site?
+    key_points:
+      - Compares the last 28 stored days with the 28 before, per section, from gsc_section_daily joined to gsc_sections for names, including "Other".
+      - Goes back to gsc_page_daily for the section that moved to say whether one page carries most of the gain or most pages rose, and gives the typical page's change.
+      - Recomputes click rate from sums and position as SUM(position_weighted)/SUM(impressions); never SUMs the pages column across days.
+      - If the website has no rows in gsc_sections, says no sections are set up and answers from gsc_page_daily alone rather than reporting zero.
+
   - question: Can you show me my AI Overviews traffic from Google?
     verdict: >-
       The correct answer depends on whether exports have been imported. The
