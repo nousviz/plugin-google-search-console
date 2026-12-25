@@ -10,7 +10,7 @@
 
 name: google-search-console
 display_name: Google Search Console
-version: 0.17.1
+version: 0.18.0
 description: >
   Search Console performance data in NousViz. Drop in a Google service-account
   key and the plugin discovers every property that account can read, then syncs
@@ -248,6 +248,8 @@ databases:
       - gsc_changes
       - gsc_onboarding
       - gsc_query_page
+      - gsc_sections
+      - gsc_section_daily
 
 
 # Datasets ────────────────────────────────────────────────────────────────────
@@ -507,6 +509,36 @@ datasets:
       same site_url and page_hash over the 28 days before changed_on with the
       28 days from it; never read a result out of this table, which stores
       none.
+  - name: gsc_sections
+    label: Sections of a website
+    semantic_type: dimension
+    description: >-
+      The operator's own grouping of a website's pages: one row per section,
+      each a name and a pattern matched against the page address (Blog,
+      Reviews), plus one built-in "Other" row per website that takes every
+      page no section matches. A page belongs to the first enabled section,
+      lowest priority first, whose pattern matches, so sections never
+      overlap. Patterns are Postgres ~* dialect, matched against the address
+      before any #. A website with no sections has no rows.
+  - name: gsc_section_daily
+    label: Sections per day
+    semantic_type: fact
+    description: |-
+      Clicks, impressions and pages per section per day, rebuilt from
+      gsc_page_daily after every sync and whenever a website's sections
+      change (a change rebuilds that website's whole history). The table
+      for "which part of the site gained or lost".
+
+      Grain: website x day x section. Sections do not overlap and include
+      "Other", so SUM across section_id equals gsc_page_daily for that
+      website and day. SUM clicks and impressions freely; click rate is
+      SUM(clicks)/SUM(impressions); average position is
+      SUM(position_weighted)/SUM(impressions), never an average of rows.
+      pages is a distinct count for one day: take MAX or AVG over a period,
+      never SUM. To tell one page spiking from a whole section rising, go
+      back to gsc_page_daily for the pages of that section. Join
+      gsc_sections on id for names; join gsc_sites on site_url and filter
+      enabled. Only websites with sections have rows.
   - name: gsc_query_page
     label: Each search with its page (last 90 days)
     semantic_type: fact
@@ -555,6 +587,9 @@ navigation:
   - label: Changes
     href: /plugin/google-search-console/changes
     icon: Activity
+  - label: Sections
+    href: /plugin/google-search-console/sections
+    icon: FileText
   - label: Onboarding
     href: /plugin/google-search-console/onboarding
     icon: Users
@@ -584,6 +619,9 @@ dashboards:
   - name: changes
     label: Changes
     file: dashboards/changes.yaml
+  - name: sections
+    label: Sections
+    file: dashboards/sections.yaml
   - name: onboarding
     label: Onboarding
     file: dashboards/onboarding.yaml
@@ -697,6 +735,8 @@ frontend:
       path: widget/dist/GscOpportunities.js
     - name: GscChanges
       path: widget/dist/GscChanges.js
+    - name: GscSections
+      path: widget/dist/GscSections.js
     - name: GscOnboarding
       path: widget/dist/GscOnboarding.js
     - name: GscImports

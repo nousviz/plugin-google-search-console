@@ -275,6 +275,45 @@ tables:
       note: The operator's own words about the change. Free text, may be empty.
       created_at: When the change was logged (UTC). Bookkeeping only.
 
+  gsc_sections:
+    columns:
+      id: Section id (BIGSERIAL primary key), referenced by gsc_section_daily.section_id.
+      slug: >-
+        Machine name made from the label, unique within a website ("blog").
+        The built-in section's is always "other".
+      label: The section's name as the operator wrote it ("Blog").
+      pattern: >-
+        Case-insensitive pattern in Postgres ~* dialect, looked for anywhere
+        in the page address before any # ("/blog/" matches every address
+        containing it). Empty only on the built-in "Other" row, where it
+        matches every address.
+      priority: >-
+        Order, lowest first. A page belongs to the first enabled section in
+        this order whose pattern matches. "Other" carries the highest value,
+        so it is always tried last.
+      built_in: >-
+        True only for "Other", which exists while the website has at least
+        one section of its own and cannot be changed or deleted.
+      enabled: >-
+        A section switched off is skipped when pages are assigned; its pages
+        go to the next section that matches, or to "Other".
+      created_at: When the section was created (UTC). Bookkeeping only.
+      updated_at: When the section was last changed or reordered (UTC). Bookkeeping only.
+
+  gsc_section_daily:
+    columns:
+      section_id: >-
+        The section the row is for (gsc_sections.id; rows go when the section
+        is deleted). Each page counts in exactly one section on a day.
+      pages: >-
+        How many different pages of the section Google showed that day. The
+        same page recurs day after day, so over a period take MAX or AVG,
+        never SUM.
+      position_weighted: >-
+        SUM(position x impressions) over the section's pages that day. Means
+        nothing alone: SUM(position_weighted) / SUM(impressions) is the
+        average position, across any days and sections.
+
   gsc_query_page:
     columns:
       query: >-

@@ -38,6 +38,17 @@ from google_search_console_import import (  # noqa: E402
     list_imports,
     run_import,
 )
+from google_search_console_sections import (  # noqa: E402
+    SectionError,
+    build_sections,
+    delete_section,
+    first_match_sql,
+    preview as preview_section,
+    reorder_sections,
+    save_section,
+    section_options,
+    section_pages,
+)
 from google_search_console_segments import (  # noqa: E402
     SegmentError,
     delete_segment,
@@ -579,8 +590,12 @@ def explore(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     segment: str = Query("all"),
+    section: int | None = Query(None),
 ) -> dict[str, Any]:
     """Aggregate one breakdown over a rolling window.
+
+    `section` narrows pages to one section of the website (gsc_sections.id),
+    by the same first-match rule as the Sections tab.
 
     `segment` narrows queries to branded or non-branded, using the flag the
     sync and pattern edits maintain. Pages have no brand classification — a
@@ -636,6 +651,9 @@ def explore(
             detail="Segment filters apply to queries only.",
         )
 
+    if section is not None and dimension != "page":
+        raise HTTPException(status_code=400, detail="Section filters apply to pages only.")
+
     sort_column = SORT_COLUMNS.get(sort, "clicks")
     direction = "ASC" if sort_dir.lower() == "asc" else "DESC"
     table = meta["table"]
@@ -668,6 +686,10 @@ def explore(
     elif segment != "all":
         where.append(f"{table}.is_branded = %s")
         params.append(segment == "branded")
+
+    if section is not None:
+        where.append(f"({first_match_sql(table)}) = %s")
+        params.append(section)
 
     # A query's branded flag is the same on every day (same text, same
     # pattern), so BOOL_OR just carries it through the aggregation.
@@ -854,6 +876,123 @@ def remove_change(
     if not delete_change(change_id):
         raise HTTPException(status_code=404, detail="That change is no longer in the log.")
     return {"ok": True, "id": change_id, "toast": "Change removed."}
+
+
+# ── Sections (v0.18.0) ───────────────────────────────────────────────────────
+# A website's pages grouped by address; first match wins, so sections add up
+# to the page total. Every write rebuilds that website's rollups before it
+# answers. A refusal is a 400 with a sentence for the operator.
+
+
+def _wanted_site(payload: dict[str, Any]) -> str:
+    site_url = str(payload.get("site_url") or "").strip()
+    if not site_url:
+        raise HTTPException(status_code=400, detail="site_url is required")
+    return site_url
+
+
+def _optional_id(payload: dict[str, Any]) -> int | None:
+    value = payload.get("id")
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+        raise HTTPException(status_code=400, detail="id must be a number")
+    return value
+
+
+@router.get(f"{BASE}/sections")
+def sections(
+    _: str = Depends(_require_analyst),
+    site_url: str = Query(...),
+    days: int = Query(28),
+    metric: str = Query("clicks"),
+) -> dict[str, Any]:
+    payload = build_sections(site_url, days=days, metric=metric)
+    payload["data_as_of"] = _now_iso()
+    return payload
+
+
+@router.get(f"{BASE}/sections/pages")
+def sections_pages(
+    _: str = Depends(_require_analyst),
+    site_url: str = Query(...),
+    section_id: int = Query(...),
+    days: int = Query(28),
+    metric: str = Query("clicks"),
+) -> dict[str, Any]:
+    """Inside one section: the pages that gained most and lost most."""
+    return section_pages(site_url, section_id, days=days, metric=metric)
+
+
+@router.get(f"{BASE}/sections/options")
+def sections_options(
+    _: str = Depends(_require_analyst),
+    site_url: str = Query(...),
+) -> dict[str, Any]:
+    """Enabled sections of one website, for the Explorer's filter."""
+    return {"rows": section_options(site_url), "site_url": site_url}
+
+
+@router.post(f"{BASE}/sections/preview")
+def sections_preview(
+    _: str = Depends(_require_analyst),
+    payload: dict[str, Any] = Body(...),
+) -> dict[str, Any]:
+    """What a pattern matches now. Saves nothing."""
+    try:
+        return preview_section(_wanted_site(payload), str(payload.get("pattern") or ""),
+                               exclude_id=_optional_id(payload))
+    except SectionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post(f"{BASE}/sections")
+def sections_save(
+    _: str = Depends(_require_analyst),
+    payload: dict[str, Any] = Body(...),
+) -> dict[str, Any]:
+    """Add (no id) or change (with id) one section."""
+    enabled = payload.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise HTTPException(status_code=400, detail="enabled must be true or false")
+    try:
+        saved = save_section(
+            str(payload.get("site_url") or ""),
+            _optional_id(payload),
+            str(payload.get("label") or ""),
+            str(payload.get("pattern") or ""),
+            enabled,
+        )
+    except SectionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, **saved, "toast": f"Saved the section '{saved['label']}'."}
+
+
+@router.post(f"{BASE}/sections/reorder")
+def sections_reorder(
+    _: str = Depends(_require_analyst),
+    payload: dict[str, Any] = Body(...),
+) -> dict[str, Any]:
+    """Set the order from the full list of the website's section ids."""
+    ids = payload.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise HTTPException(status_code=400, detail="ids must be a list of numbers")
+    try:
+        reorder_sections(_wanted_site(payload), ids)
+    except SectionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"ok": True, "toast": "Order saved."}
+
+
+@router.delete(f"{BASE}/sections/{{section_id}}")
+def sections_delete(
+    section_id: int,
+    _: str = Depends(_require_analyst),
+) -> dict[str, Any]:
+    try:
+        if not delete_section(section_id):
+            raise HTTPException(status_code=404, detail="Unknown section")
+    except SectionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "toast": "Section deleted."}
 
 
 # ── Onboarding ──────────────────────────────────────────────────────────────

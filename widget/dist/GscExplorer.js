@@ -34,6 +34,8 @@ function GscExplorer(props) {
   const [sortDir, setSortDir] = useState("desc");
   const [page, setPage] = useState(0);
   const [segment, setSegment] = useState("all");
+  const [section, setSection] = useState(null);
+  const [sections, setSections] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -52,6 +54,20 @@ function GscExplorer(props) {
       cancelled = true;
     };
   }, [config.filters_endpoint, sdk]);
+  const sectionsEndpoint = config.sections_endpoint;
+  useEffect(() => {
+    setSection(null);
+    setSections([]);
+    if (!sectionsEndpoint || !site) return;
+    let cancelled = false;
+    sdk.apiFetch(`${sectionsEndpoint}?${new URLSearchParams({ site_url: site }).toString()}`).then((r) => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))).then((payload) => {
+      if (!cancelled) setSections(payload.rows ?? []);
+    }).catch(() => {
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sectionsEndpoint, site, sdk]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setSearch(searchInput.trim());
@@ -71,8 +87,9 @@ function GscExplorer(props) {
     });
     if (search) params.set("search", search);
     if (dimension === "query" && segment !== "all") params.set("segment", segment);
+    if (dimension === "page" && section !== null) params.set("section", String(section));
     return params.toString();
-  }, [site, dimension, days, sort, sortDir, pageSize, page, search, segment]);
+  }, [site, dimension, days, sort, sortDir, pageSize, page, search, segment, section]);
   useEffect(() => {
     if (!site) {
       setLoading(false);
@@ -198,6 +215,34 @@ function GscExplorer(props) {
               children: sg.label
             },
             sg.value
+          ))
+        ] }),
+        dimension === "page" && sections.length > 0 && /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx("span", { className: "text-xs text-muted-foreground px-2", children: "Section" }),
+          /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: buttonClass(section === null),
+              onClick: () => {
+                setSection(null);
+                setPage(0);
+              },
+              children: "All"
+            }
+          ),
+          sections.map((s) => /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: buttonClass(s.id === section),
+              onClick: () => {
+                setSection(s.id);
+                setPage(0);
+              },
+              children: s.label
+            },
+            s.id
           ))
         ] }),
         /* @__PURE__ */ jsx("span", { className: "text-xs text-muted-foreground px-2", children: "Last" }),

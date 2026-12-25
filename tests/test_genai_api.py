@@ -352,14 +352,19 @@ def database_checks() -> None:
     for name in names:
         sql(f'DROP TABLE IF EXISTS "{name}" CASCADE')
     paths = sorted(p for p in (ROOT / "storage" / "migrations").glob("*.sql") if not p.name.endswith("_down.sql"))
-    for path in paths[:-1]:
+    # Everything before 008, a day as an import left it, then 008 itself.
+    # Later migrations follow, so the rest of the file runs on the full schema.
+    at = next((n for n, path in enumerate(paths) if path.name == "008_v0170_genai_api.sql"), None)
+    check("migration 008 is there", at is not None, str([path.name for path in paths]))
+    for path in paths[:at]:
         sql(path.read_text())
     sql("INSERT INTO gsc_genai_daily (site_url, date, clicks, impressions, ctr) VALUES (%s, %s, 1, 10, 0.1)", (A, LATEST))
-    sql(paths[-1].read_text())
-    check("the last migration is 008", paths[-1].name == "008_v0170_genai_api.sql", paths[-1].name)
+    sql(paths[at].read_text())
     check("existing days are marked as imported", ai_rows() == [(LATEST, 1, 10, "import")], str(ai_rows()))
-    sql(paths[-1].read_text())
+    sql(paths[at].read_text())
     check("applying it twice is harmless", ai_rows() == [(LATEST, 1, 10, "import")])
+    for path in paths[at + 1:]:
+        sql(path.read_text())
     sql((ROOT / "storage" / "migrations" / "008_v0170_genai_api_down.sql").read_text())
     cols = [r[0] for r in sql("SELECT column_name FROM information_schema.columns WHERE table_name IN ('gsc_genai_daily', 'gsc_sites') "
                               "AND column_name IN ('source', 'synced_at', 'platform', 'handle')", fetch=True)]

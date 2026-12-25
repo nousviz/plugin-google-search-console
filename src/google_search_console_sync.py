@@ -78,6 +78,7 @@ from google_search_console_client import (
     GscCredentialError,
     GscError,
 )
+from google_search_console_sections import rollup_sections
 from google_search_console_segments import rollup_segments
 import google_search_console_query_pages as query_pages
 from google_search_console_store import (
@@ -534,7 +535,7 @@ class GoogleSearchConsoleSync(BaseSyncScript):
     def _rollup_window(
         self, site_url: str, since: dt.date, until: dt.date | None = None
     ) -> None:
-        """Recompute segment rollups for the days this run just wrote.
+        """Recompute segment and section rollups for the days this run just wrote.
 
         Mirrors _classify_window: failing is logged and swallowed, because the
         query rows are already safely stored and the next sync or segment edit
@@ -546,6 +547,16 @@ class GoogleSearchConsoleSync(BaseSyncScript):
             log_event(
                 "warning",
                 f"Synced {site_url} but could not roll up query segments",
+                detail={"error": f"{exc.__class__.__name__}: {exc}"},
+            )
+        # Sections are independent of segments: one failing must not cost
+        # the other, so each has its own guard.
+        try:
+            rollup_sections(site_url, since=since, until=until)
+        except Exception as exc:  # noqa: BLE001
+            log_event(
+                "warning",
+                f"Synced {site_url} but could not roll up sections",
                 detail={"error": f"{exc.__class__.__name__}: {exc}"},
             )
 

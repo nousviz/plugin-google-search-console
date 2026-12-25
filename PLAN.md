@@ -1806,3 +1806,89 @@ lists both).
 **Test plan.** Semantic score script reports 166/166 columns described;
 smoke test, manifest validation and preflight pass. Nothing to check in a
 browser: no page changes.
+
+---
+
+## v0.18.0 — Sections: which part of the site moved, and was it one page or many
+
+**Ticket.** The Overview says clicks or impressions rose or fell, and lists
+four pages either way. It cannot say which *part* of a site moved, or whether
+a rise was one page spiking or every page of a kind lifting together. Nothing
+in the plugin knows what kind of page an address is: `gsc_page_daily` holds
+one row per address. An owner updating a site by template (every review,
+every listing) needs the answer per kind of page, then per page inside it.
+On a site of a few thousand pages a doubling of impressions was traced by
+hand to one kind of page, with five pages carrying under half of it and two
+other kinds falling at the same time; none of that is visible today.
+
+**Plan.**
+
+1. **Migration `009_v0180_sections`** (and its down file), both tables
+   declared in `plugin.yaml`:
+   - `gsc_sections`: per website, a name and a pattern (Postgres `~*`,
+     checked by Postgres) matched against the page address, an order, and
+     on/off.
+   - `gsc_section_daily`: website × day × section, with pages, clicks,
+     impressions and position weighted by impressions. Rebuilt after every
+     sync for the days written, and in full for a website whenever its
+     sections change.
+2. **First match wins.** A page belongs to the first section, in order, whose
+   pattern matches. A built-in "Other" section takes the rest, so sections
+   never overlap and always add up to the page total. This is the opposite
+   of query segments, which overlap on purpose, and is why sections are their
+   own tables.
+3. **`src/google_search_console_sections.py`**, same shape as the changes
+   module: writes (save, delete, reorder), a preview that saves nothing, and
+   `build_sections` for the page. The reading of each section is a pure
+   function over per-page figures, so it is tested without a database:
+   - this period against the one before, for clicks or impressions;
+   - pages now and before; how many rose, fell, are new, are gone;
+   - the share of the gain (or loss) carried by the top page and the top
+     five, and the typical page's change (the median);
+   - one sentence: "One page", "A few pages", "Across the section", "Steady"
+     or "New".
+4. **Inside a section**: the pages that gained most and lost most, with
+   before and after, position, and the likely reason (the Overview's
+   `reason_for`). And the same two lists across the whole website, each page
+   tagged with its section.
+5. **Suggested sections** from the first folder of stored addresses, for a
+   website that has none, so the first section is one click.
+6. **Routes** under `/sections`; none on a suffix core serves. **Explorer**
+   gains a section filter on pages.
+7. **Widget `GscSections`** and a **Sections** tab. A plain SQL table under
+   it shows the same totals before the widgets are trusted.
+8. `semantics.yaml`, the `datasets:` block, one eval question, README,
+   CHANGELOG, `tests/test_sections.py`.
+
+**Not in this version.**
+- A switch between clicks and impressions on the Overview's Top searches and
+  "Pages that moved most". Next.
+- Assigning pages to a section from a list of addresses, for kinds of page
+  an address cannot tell apart. Later.
+- Searches per section. `gsc_query_page` holds one 90-day window, not a
+  history, so it cannot be compared period against period.
+
+**Checked against Google, 22 December 2026 (do not re-derive).** Sending a
+search pattern to Google as a filter (`dimensionFilterGroups`,
+`includingRegex`) returns exactly the rows already stored that match it, on
+days under and at Google's 5,000-row ceiling for one day. A filtered fetch
+adds nothing to query segments.
+
+**Test plan.** `tests/test_sections.py` with and without `GSC_TEST_DSN`;
+every other test file still passes; typecheck, build and the three bundle
+checks; smoke test, manifest validation, preflight. Then, on a running
+instance, in a browser:
+
+- [ ] Sections tab on a website with none: suggestions listed; adding one
+      shows what it matches before saving.
+- [ ] With two sections: the rows and "Other" add up to the page total.
+- [ ] Switching Clicks / Impressions and 28 days / 3 months changes every
+      figure, line and sentence.
+- [ ] Opening a section lists its biggest gains and losses; a page link opens
+      the page.
+- [ ] Moving a section up, turning it off, editing its pattern and deleting
+      it each re-assign pages across the whole stored history.
+- [ ] A pattern Postgres refuses is refused with its message.
+- [ ] After a sync the newest day is in every section.
+- [ ] Explorer, pages: the section filter narrows the list.
+- [ ] No errors in the browser console.
