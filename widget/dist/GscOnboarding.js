@@ -13,9 +13,24 @@ function buttonClass(active) {
 var PLACEHOLDER = {
   url: "/guides/your-page",
   domain: "example.com",
-  code: "country code, for example can",
+  code: "Type a country, for example Canada",
   text: ""
 };
+var plain = (text) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+function matching(options, typed, taken, limit) {
+  const q = plain(typed);
+  if (!q) return [];
+  const open = options.filter((o) => !taken.includes(String(o.value)));
+  const tests = [
+    (o) => String(o.value).toLowerCase() === q || (o.also ?? []).includes(q) || plain(String(o.label)) === q,
+    (o) => plain(String(o.label)).startsWith(q),
+    (o) => q.length >= 3 && (o.also ?? []).some((a) => a.startsWith(q)),
+    (o) => plain(String(o.label)).split(/[^a-z0-9]+/).some((word) => word.startsWith(q))
+  ];
+  const found = [];
+  for (const test of tests) for (const o of open) if (!found.includes(o) && test(o)) found.push(o);
+  return found.slice(0, limit);
+}
 var same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function emptyFor(q) {
   if (q.type === "multi" || q.type === "list" || q.type === "records") return [];
@@ -140,19 +155,28 @@ function QuestionCard({ question, stored, suggestions, onSave }) {
       setAdding("");
     };
     const open = suggestions.filter((s) => typeof s.value === "string" && !items.includes(s.value));
+    const choices = question.item === "code" ? question.options ?? [] : null;
+    const named = (item) => String(choices?.find((o) => String(o.value) === item)?.label ?? (choices ? item.toUpperCase() : item));
+    const limit = question.max_items ?? 0;
+    const full = limit > 0 && items.length >= limit;
+    const found = choices ? matching(choices, adding, items, 8) : [];
+    const take = (value) => {
+      if (!full) add(value);
+    };
     body = /* @__PURE__ */ jsxs("div", { className: "flex flex-col gap-2", children: [
       items.length > 0 && /* @__PURE__ */ jsx("div", { className: "flex flex-wrap gap-2", children: items.map((item) => /* @__PURE__ */ jsxs(
         "span",
         {
           className: "bg-background border border-border rounded-md text-sm text-foreground flex items-center",
+          title: choices ? item.toUpperCase() : void 0,
           style: { paddingLeft: 10, height: 32, gap: 4, maxWidth: "100%" },
           children: [
-            /* @__PURE__ */ jsx("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: item }),
+            /* @__PURE__ */ jsx("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: named(item) }),
             /* @__PURE__ */ jsx(
               "button",
               {
                 type: "button",
-                "aria-label": `Remove ${item}`,
+                "aria-label": `Remove ${named(item)}`,
                 className: "text-muted-foreground hover:text-foreground",
                 style: { width: 28, height: 30 },
                 onClick: () => setDraft(items.filter((i) => i !== item)),
@@ -163,7 +187,61 @@ function QuestionCard({ question, stored, suggestions, onSave }) {
         },
         item
       )) }),
-      /* @__PURE__ */ jsxs("div", { className: "flex gap-2", style: { maxWidth: 480 }, children: [
+      choices ? /* @__PURE__ */ jsxs("div", { className: "flex flex-col gap-2", children: [
+        /* @__PURE__ */ jsxs("div", { className: "flex gap-2 items-center", style: { maxWidth: 480 }, children: [
+          /* @__PURE__ */ jsx(
+            "input",
+            {
+              id: base,
+              "aria-label": `Find a country to add to: ${question.label}`,
+              className: INPUT,
+              type: "text",
+              autoComplete: "off",
+              disabled: full,
+              placeholder: full ? `That is all ${limit}. Remove one to add another.` : PLACEHOLDER.code,
+              value: adding,
+              onChange: (e) => setAdding(e.target.value),
+              onKeyDown: (e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (found.length > 0) take(String(found[0].value));
+                }
+                if (e.key === "Escape") setAdding("");
+              }
+            }
+          ),
+          limit > 0 && /* @__PURE__ */ jsxs("span", { className: SMALL, style: { whiteSpace: "nowrap" }, children: [
+            items.length,
+            " of ",
+            limit
+          ] })
+        ] }),
+        adding.trim() !== "" && !full && (found.length > 0 ? /* @__PURE__ */ jsx("div", { className: "flex flex-wrap gap-2", role: "listbox", "aria-label": "Matching countries", children: found.map((o, n) => /* @__PURE__ */ jsxs(
+          "button",
+          {
+            type: "button",
+            role: "option",
+            "aria-selected": n === 0,
+            className: buttonClass(n === 0),
+            title: n === 0 ? "Enter adds this one" : void 0,
+            onClick: () => take(String(o.value)),
+            children: [
+              "+ ",
+              o.label,
+              " ",
+              /* @__PURE__ */ jsxs("span", { className: "text-muted-foreground", children: [
+                "\xB7 ",
+                String(o.value).toUpperCase()
+              ] })
+            ]
+          },
+          String(o.value)
+        )) }) : /* @__PURE__ */ jsxs("div", { className: SMALL, children: [
+          "No country matches \u201C",
+          adding.trim(),
+          "\u201D. Try the start of its name."
+        ] }))
+      ] }) : /* @__PURE__ */ jsxs("div", { className: "flex gap-2", style: { maxWidth: 480 }, children: [
         /* @__PURE__ */ jsx(
           "input",
           {
@@ -184,7 +262,7 @@ function QuestionCard({ question, stored, suggestions, onSave }) {
         ),
         /* @__PURE__ */ jsx("button", { type: "button", className: buttonClass(false), disabled: !adding.trim(), onClick: () => add(adding), children: "Add" })
       ] }),
-      open.length > 0 && /* @__PURE__ */ jsxs("div", { className: "flex flex-col gap-1", children: [
+      open.length > 0 && !full && /* @__PURE__ */ jsxs("div", { className: "flex flex-col gap-1", children: [
         /* @__PURE__ */ jsx("div", { className: SMALL, children: "Suggested from your data. Click to add." }),
         /* @__PURE__ */ jsx("div", { className: "flex flex-wrap gap-2", children: open.map((s) => /* @__PURE__ */ jsxs(
           "button",
@@ -192,7 +270,7 @@ function QuestionCard({ question, stored, suggestions, onSave }) {
             type: "button",
             className: buttonClass(false),
             title: s.why,
-            onClick: () => add(String(s.value)),
+            onClick: () => take(String(s.value)),
             style: { height: "auto", minHeight: 36, paddingTop: 4, paddingBottom: 4, textAlign: "left" },
             children: [
               "+ ",

@@ -1,0 +1,311 @@
+"""
+src/google_search_console_countries.py — the countries a person can name.
+
+Search Console reports a country as an ISO 3166-1 alpha-3 code in lower
+case ("can"), plus "xkk" for Kosovo. People type "Canada" or "ca". This is
+the list that turns one into the other.
+
+Generated once from two sources, then kept by hand: the codes and names the
+Overview map draws (widget/world_map.ts, NAMES) and the ISO 3166-1 table for
+the two-letter codes and official names. tests/test_onboarding.py checks
+that the codes and names here are the ones in world_map.ts.
+
+Reference: PLAN.md "v0.18.1".
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+# (alpha-3, name, alpha-2, other names)
+COUNTRIES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ('abw', 'Aruba', 'aw', ()),
+    ('afg', 'Afghanistan', 'af', ()),
+    ('ago', 'Angola', 'ao', ()),
+    ('aia', 'Anguilla', 'ai', ()),
+    ('ala', 'Aland Islands', 'ax', ('Åland Islands',)),
+    ('alb', 'Albania', 'al', ()),
+    ('and', 'Andorra', 'ad', ()),
+    ('are', 'UAE', 'ae', ('United Arab Emirates',)),
+    ('arg', 'Argentina', 'ar', ()),
+    ('arm', 'Armenia', 'am', ()),
+    ('asm', 'American Samoa', 'as', ()),
+    ('ata', 'Antarctica', 'aq', ()),
+    ('atf', 'French Southern Territories', 'tf', ()),
+    ('atg', 'Antigua and Barbuda', 'ag', ()),
+    ('aus', 'Australia', 'au', ()),
+    ('aut', 'Austria', 'at', ()),
+    ('aze', 'Azerbaijan', 'az', ()),
+    ('bdi', 'Burundi', 'bi', ()),
+    ('bel', 'Belgium', 'be', ()),
+    ('ben', 'Benin', 'bj', ()),
+    ('bes', 'Bonaire, Sint Eustatius and Saba', 'bq', ()),
+    ('bfa', 'Burkina Faso', 'bf', ()),
+    ('bgd', 'Bangladesh', 'bd', ()),
+    ('bgr', 'Bulgaria', 'bg', ()),
+    ('bhr', 'Bahrain', 'bh', ()),
+    ('bhs', 'Bahamas', 'bs', ()),
+    ('bih', 'Bosnia and Herzegovina', 'ba', ()),
+    ('blm', 'Saint Barthélemy', 'bl', ()),
+    ('blr', 'Belarus', 'by', ()),
+    ('blz', 'Belize', 'bz', ()),
+    ('bmu', 'Bermuda', 'bm', ()),
+    ('bol', 'Bolivia', 'bo', ('Bolivia, Plurinational State of',)),
+    ('bra', 'Brazil', 'br', ()),
+    ('brb', 'Barbados', 'bb', ()),
+    ('brn', 'Brunei', 'bn', ('Brunei Darussalam',)),
+    ('btn', 'Bhutan', 'bt', ()),
+    ('bvt', 'Bouvet Island', 'bv', ()),
+    ('bwa', 'Botswana', 'bw', ()),
+    ('caf', 'Central African Republic', 'cf', ()),
+    ('can', 'Canada', 'ca', ()),
+    ('cck', 'Cocos (Keeling) Islands', 'cc', ()),
+    ('che', 'Switzerland', 'ch', ()),
+    ('chl', 'Chile', 'cl', ()),
+    ('chn', 'China', 'cn', ()),
+    ('civ', "Côte d'Ivoire", 'ci', ('Ivory Coast',)),
+    ('cmr', 'Cameroon', 'cm', ()),
+    ('cod', 'DR Congo', 'cd', ('Congo, The Democratic Republic of the', 'Democratic Republic of the Congo')),
+    ('cog', 'Congo', 'cg', ('Republic of the Congo',)),
+    ('cok', 'Cook Islands', 'ck', ()),
+    ('col', 'Colombia', 'co', ()),
+    ('com', 'Comoros', 'km', ()),
+    ('cpv', 'Cape Verde', 'cv', ('Cabo Verde',)),
+    ('cri', 'Costa Rica', 'cr', ()),
+    ('cub', 'Cuba', 'cu', ()),
+    ('cuw', 'Curaçao', 'cw', ()),
+    ('cxr', 'Christmas Island', 'cx', ()),
+    ('cym', 'Cayman Islands', 'ky', ()),
+    ('cyp', 'Cyprus', 'cy', ()),
+    ('cze', 'Czechia', 'cz', ('Czech Republic',)),
+    ('deu', 'Germany', 'de', ()),
+    ('dji', 'Djibouti', 'dj', ()),
+    ('dma', 'Dominica', 'dm', ()),
+    ('dnk', 'Denmark', 'dk', ()),
+    ('dom', 'Dominican Republic', 'do', ()),
+    ('dza', 'Algeria', 'dz', ()),
+    ('ecu', 'Ecuador', 'ec', ()),
+    ('egy', 'Egypt', 'eg', ()),
+    ('eri', 'Eritrea', 'er', ()),
+    ('esh', 'Western Sahara', 'eh', ()),
+    ('esp', 'Spain', 'es', ()),
+    ('est', 'Estonia', 'ee', ()),
+    ('eth', 'Ethiopia', 'et', ()),
+    ('fin', 'Finland', 'fi', ()),
+    ('fji', 'Fiji', 'fj', ()),
+    ('flk', 'Falkland Islands', 'fk', ('Falkland Islands (Malvinas)',)),
+    ('fra', 'France', 'fr', ()),
+    ('fro', 'Faroe Islands', 'fo', ()),
+    ('fsm', 'Micronesia', 'fm', ('Micronesia, Federated States of',)),
+    ('gab', 'Gabon', 'ga', ()),
+    ('gbr', 'United Kingdom', 'gb', ('UK', 'Great Britain', 'Britain')),
+    ('geo', 'Georgia', 'ge', ()),
+    ('ggy', 'Guernsey', 'gg', ()),
+    ('gha', 'Ghana', 'gh', ()),
+    ('gib', 'Gibraltar', 'gi', ()),
+    ('gin', 'Guinea', 'gn', ()),
+    ('glp', 'Guadeloupe', 'gp', ()),
+    ('gmb', 'The Gambia', 'gm', ('Gambia',)),
+    ('gnb', 'Guinea-Bissau', 'gw', ()),
+    ('gnq', 'Equatorial Guinea', 'gq', ()),
+    ('grc', 'Greece', 'gr', ()),
+    ('grd', 'Grenada', 'gd', ()),
+    ('grl', 'Greenland', 'gl', ()),
+    ('gtm', 'Guatemala', 'gt', ()),
+    ('guf', 'French Guiana', 'gf', ()),
+    ('gum', 'Guam', 'gu', ()),
+    ('guy', 'Guyana', 'gy', ()),
+    ('hkg', 'Hong Kong', 'hk', ()),
+    ('hmd', 'Heard Island and McDonald Islands', 'hm', ()),
+    ('hnd', 'Honduras', 'hn', ()),
+    ('hrv', 'Croatia', 'hr', ()),
+    ('hti', 'Haiti', 'ht', ()),
+    ('hun', 'Hungary', 'hu', ()),
+    ('idn', 'Indonesia', 'id', ()),
+    ('imn', 'Isle of Man', 'im', ()),
+    ('ind', 'India', 'in', ()),
+    ('iot', 'British Indian Ocean Territory', 'io', ()),
+    ('irl', 'Ireland', 'ie', ()),
+    ('irn', 'Iran', 'ir', ('Iran, Islamic Republic of',)),
+    ('irq', 'Iraq', 'iq', ()),
+    ('isl', 'Iceland', 'is', ()),
+    ('isr', 'Israel', 'il', ()),
+    ('ita', 'Italy', 'it', ()),
+    ('jam', 'Jamaica', 'jm', ()),
+    ('jey', 'Jersey', 'je', ()),
+    ('jor', 'Jordan', 'jo', ()),
+    ('jpn', 'Japan', 'jp', ()),
+    ('kaz', 'Kazakhstan', 'kz', ()),
+    ('ken', 'Kenya', 'ke', ()),
+    ('kgz', 'Kyrgyzstan', 'kg', ()),
+    ('khm', 'Cambodia', 'kh', ()),
+    ('kir', 'Kiribati', 'ki', ()),
+    ('kna', 'Saint Kitts and Nevis', 'kn', ()),
+    ('kor', 'South Korea', 'kr', ('Korea, Republic of',)),
+    ('kwt', 'Kuwait', 'kw', ()),
+    ('lao', 'Laos', 'la', ("Lao People's Democratic Republic",)),
+    ('lbn', 'Lebanon', 'lb', ()),
+    ('lbr', 'Liberia', 'lr', ()),
+    ('lby', 'Libya', 'ly', ()),
+    ('lca', 'Saint Lucia', 'lc', ()),
+    ('lie', 'Liechtenstein', 'li', ()),
+    ('lka', 'Sri Lanka', 'lk', ()),
+    ('lso', 'Lesotho', 'ls', ()),
+    ('ltu', 'Lithuania', 'lt', ()),
+    ('lux', 'Luxembourg', 'lu', ()),
+    ('lva', 'Latvia', 'lv', ()),
+    ('mac', 'Macao', 'mo', ()),
+    ('maf', 'Saint Martin (French part)', 'mf', ()),
+    ('mar', 'Morocco', 'ma', ()),
+    ('mco', 'Monaco', 'mc', ()),
+    ('mda', 'Moldova', 'md', ('Moldova, Republic of',)),
+    ('mdg', 'Madagascar', 'mg', ()),
+    ('mdv', 'Maldives', 'mv', ()),
+    ('mex', 'Mexico', 'mx', ()),
+    ('mhl', 'Marshall Islands', 'mh', ()),
+    ('mkd', 'North Macedonia', 'mk', ()),
+    ('mli', 'Mali', 'ml', ()),
+    ('mlt', 'Malta', 'mt', ()),
+    ('mmr', 'Myanmar', 'mm', ()),
+    ('mne', 'Montenegro', 'me', ()),
+    ('mng', 'Mongolia', 'mn', ()),
+    ('mnp', 'Northern Mariana Islands', 'mp', ()),
+    ('moz', 'Mozambique', 'mz', ()),
+    ('mrt', 'Mauritania', 'mr', ()),
+    ('msr', 'Montserrat', 'ms', ()),
+    ('mtq', 'Martinique', 'mq', ()),
+    ('mus', 'Mauritius', 'mu', ()),
+    ('mwi', 'Malawi', 'mw', ()),
+    ('mys', 'Malaysia', 'my', ()),
+    ('myt', 'Mayotte', 'yt', ()),
+    ('nam', 'Namibia', 'na', ()),
+    ('ncl', 'New Caledonia', 'nc', ()),
+    ('ner', 'Niger', 'ne', ()),
+    ('nfk', 'Norfolk Island', 'nf', ()),
+    ('nga', 'Nigeria', 'ng', ()),
+    ('nic', 'Nicaragua', 'ni', ()),
+    ('niu', 'Niue', 'nu', ()),
+    ('nld', 'The Netherlands', 'nl', ('Netherlands', 'Holland')),
+    ('nor', 'Norway', 'no', ()),
+    ('npl', 'Nepal', 'np', ()),
+    ('nru', 'Nauru', 'nr', ()),
+    ('nzl', 'New Zealand', 'nz', ()),
+    ('omn', 'Oman', 'om', ()),
+    ('pak', 'Pakistan', 'pk', ()),
+    ('pan', 'Panama', 'pa', ()),
+    ('pcn', 'Pitcairn Islands', 'pn', ('Pitcairn',)),
+    ('per', 'Peru', 'pe', ()),
+    ('phl', 'Philippines', 'ph', ()),
+    ('plw', 'Palau', 'pw', ()),
+    ('png', 'Papua New Guinea', 'pg', ()),
+    ('pol', 'Poland', 'pl', ()),
+    ('pri', 'Puerto Rico', 'pr', ()),
+    ('prk', 'North Korea', 'kp', ("Korea, Democratic People's Republic of",)),
+    ('prt', 'Portugal', 'pt', ()),
+    ('pry', 'Paraguay', 'py', ()),
+    ('pse', 'Palestine', 'ps', ('Palestine, State of',)),
+    ('pyf', 'French Polynesia', 'pf', ()),
+    ('qat', 'Qatar', 'qa', ()),
+    ('reu', 'Reunion', 're', ('Réunion',)),
+    ('rou', 'Romania', 'ro', ()),
+    ('rus', 'Russia', 'ru', ('Russian Federation',)),
+    ('rwa', 'Rwanda', 'rw', ()),
+    ('sau', 'Saudi Arabia', 'sa', ()),
+    ('sdn', 'Sudan', 'sd', ()),
+    ('sen', 'Senegal', 'sn', ()),
+    ('sgp', 'Singapore', 'sg', ()),
+    ('sgs', 'South Georgia and the South Sandwich Islands', 'gs', ()),
+    ('shn', 'Saint Helena', 'sh', ('Saint Helena, Ascension and Tristan da Cunha',)),
+    ('sjm', 'Svalbard and Jan Mayen', 'sj', ()),
+    ('slb', 'Solomon Islands', 'sb', ()),
+    ('sle', 'Sierra Leone', 'sl', ()),
+    ('slv', 'El Salvador', 'sv', ()),
+    ('smr', 'San Marino', 'sm', ()),
+    ('som', 'Somalia', 'so', ()),
+    ('spm', 'Saint Pierre and Miquelon', 'pm', ()),
+    ('srb', 'Serbia', 'rs', ()),
+    ('ssd', 'South Sudan', 'ss', ()),
+    ('stp', 'Sao Tome and Principe', 'st', ()),
+    ('sur', 'Suriname', 'sr', ()),
+    ('svk', 'Slovakia', 'sk', ()),
+    ('svn', 'Slovenia', 'si', ()),
+    ('swe', 'Sweden', 'se', ()),
+    ('swz', 'Eswatini', 'sz', ()),
+    ('sxm', 'Sint Maarten (Dutch part)', 'sx', ()),
+    ('syc', 'Seychelles', 'sc', ()),
+    ('syr', 'Syria', 'sy', ('Syrian Arab Republic',)),
+    ('tca', 'Turks and Caicos Islands', 'tc', ()),
+    ('tcd', 'Chad', 'td', ()),
+    ('tgo', 'Togo', 'tg', ()),
+    ('tha', 'Thailand', 'th', ()),
+    ('tjk', 'Tajikistan', 'tj', ()),
+    ('tkl', 'Tokelau', 'tk', ()),
+    ('tkm', 'Turkmenistan', 'tm', ()),
+    ('tls', 'Timor-Leste', 'tl', ()),
+    ('ton', 'Tonga', 'to', ()),
+    ('tto', 'Trinidad and Tobago', 'tt', ()),
+    ('tun', 'Tunisia', 'tn', ()),
+    ('tur', 'Türkiye', 'tr', ('Turkey',)),
+    ('tuv', 'Tuvalu', 'tv', ()),
+    ('twn', 'Taiwan', 'tw', ('Taiwan, Province of China',)),
+    ('tza', 'Tanzania', 'tz', ('Tanzania, United Republic of',)),
+    ('uga', 'Uganda', 'ug', ()),
+    ('ukr', 'Ukraine', 'ua', ()),
+    ('umi', 'United States Minor Outlying Islands', 'um', ()),
+    ('ury', 'Uruguay', 'uy', ()),
+    ('usa', 'United States', 'us', ('America', 'United States of America')),
+    ('uzb', 'Uzbekistan', 'uz', ()),
+    ('vat', 'Vatican City', 'va', ('Holy See (Vatican City State)',)),
+    ('vct', 'Saint Vincent and the Grenadines', 'vc', ()),
+    ('ven', 'Venezuela', 've', ('Venezuela, Bolivarian Republic of',)),
+    ('vgb', 'British Virgin Islands', 'vg', ('Virgin Islands, British',)),
+    ('vir', 'US Virgin Islands', 'vi', ('Virgin Islands, U.S.',)),
+    ('vnm', 'Vietnam', 'vn', ('Viet Nam',)),
+    ('vut', 'Vanuatu', 'vu', ()),
+    ('wlf', 'Wallis and Futuna', 'wf', ()),
+    ('wsm', 'Samoa', 'ws', ()),
+    ('xkk', 'Kosovo', 'xk', ()),
+    ('yem', 'Yemen', 'ye', ()),
+    ('zaf', 'South Africa', 'za', ()),
+    ('zmb', 'Zambia', 'zm', ()),
+    ('zwe', 'Zimbabwe', 'zw', ()),
+)
+
+NAMES: dict[str, str] = {code: name for code, name, _, _ in COUNTRIES}
+
+
+def _plain(text: str) -> str:
+    """Lower case, no accents or punctuation, no leading "the"."""
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    return text[4:] if text.startswith("the ") else text
+
+
+_BY_TEXT: dict[str, str] = {}
+for _code, _name, _two, _others in COUNTRIES:
+    # Names first, then the codes over them: where a name is spelt like a
+    # code, the code is what was meant.
+    for _text in (_name, *_others):
+        _BY_TEXT.setdefault(_plain(_text), _code)
+for _code, _name, _two, _others in COUNTRIES:
+    _BY_TEXT[_two] = _code
+for _code, _name, _two, _others in COUNTRIES:
+    _BY_TEXT[_code] = _code
+
+
+def find_country(text: str) -> str | None:
+    """The alpha-3 code for a code of either length or a name, or None."""
+    return _BY_TEXT.get(_plain(str(text or "")))
+
+
+def country_name(code: str) -> str:
+    """The name for a stored code; the code in capitals when it is not known."""
+    return NAMES.get(str(code).lower(), str(code).upper())
+
+
+def country_options() -> list[dict[str, object]]:
+    """Every country as a choice, by name. `also` is what else a person
+    might type for it: the two-letter code and its other names, plain."""
+    return [{"value": code, "label": name, "also": [two, *(_plain(o) for o in others)]}
+            for code, name, two, others in sorted(COUNTRIES, key=lambda c: _plain(c[1]))]

@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.18.1] — Onboarding: pick countries from a list
+
+### Changed
+
+- **"Which countries matter?" is a search box over a list of countries.**
+  Type part of a name or a code and click a match; nothing can be added that
+  is not a country. Chips, suggestions and the brief show the country's name.
+- **Names and two-letter codes are understood.** "Canada", "ca" and "CAN"
+  are all stored as `can`, including through the API.
+- **Up to 30 countries**, not 12, and the count is shown as you add.
+
+### Fixed
+
+- A two-letter code was accepted and then never matched any data, which left
+  the markets alert empty. An answer saved that way is corrected the next
+  time the question is saved.
+
 ## [0.18.0] — Sections: which part of the site moved, and was it one page or many
 
 After updating, restart the API so the new routes are in every worker, and

@@ -87,7 +87,27 @@ def pure_checks() -> None:
     check("list of pages: paths and addresses, no repeats", v(q["money_pages"], ["/guides/boots", " /guides/boots ", "https://alpha.test/x", ""]) == ["/guides/boots", "https://alpha.test/x"])
     check("list of pages: refused", refused(q["money_pages"], ["guides/boots"], "path starting with /")[0])
     check("list of pages: too many refused", refused(q["money_pages"], [f"/p{i}" for i in range(31)], "At most 30")[0])
-    check("countries: lower-cased codes", v(q["markets"], ["CAN", "usa"]) == ["can", "usa"] and refused(q["markets"], ["Canada"], "not a country code")[0])
+    check("countries: lower-cased codes", v(q["markets"], ["CAN", "usa"]) == ["can", "usa"])
+    check("countries: a name, a two-letter code and another name all become the three-letter code, once",
+          v(q["markets"], ["Canada", "ca", " united states ", "UK", "The Netherlands", "netherlands", "Turkey", "Côte d'Ivoire"])
+          == ["can", "usa", "gbr", "nld", "tur", "civ"])
+    check("countries: refused by name when it is not one", all(refused(q["markets"], [bad], "is not a country we know")[0] for bad in ("Atlantis", "zzz", "c", "12")))
+    check("countries: the brief names the country and keeps the code an agent filters by",
+          "Canada (can), United Kingdom (gbr)" in ob.brief("sc-domain:alpha.test", {"markets": ["can", "gbr"]}))
+    check("countries: at most 30", v(q["markets"], [c["value"] for c in q["markets"]["options"][:30]]) is not None
+          and refused(q["markets"], [c["value"] for c in q["markets"]["options"][:31]], "At most 30")[0])
+    import json as _json, re as _re
+    from pathlib import Path as _Path
+    import google_search_console_countries as countries
+    drawn = _json.loads(_re.search(r"export const NAMES: Record<string, string> = (\{.*?\});",
+                                   (_Path(__file__).resolve().parent.parent / "widget" / "world_map.ts").read_text()).group(1))
+    check("countries: the same codes and names as the Overview map", {k.lower(): n for k, n in drawn.items()} == countries.NAMES)
+    check("countries: the question carries the list to pick from, by name",
+          len(q["markets"]["options"]) == len(countries.NAMES) and {"value": "gbr", "label": "United Kingdom", "also": ["gb", "uk", "great britain", "britain"]} in q["markets"]["options"]
+          and [o["label"] for o in q["markets"]["options"]][:2] == ["Afghanistan", "Aland Islands"])
+    check("countries: every code finds itself, and so does every two-letter code and name",
+          all(countries.find_country(c) == c and countries.find_country(two) == c and countries.find_country(name) == c
+              for c, name, two, _ in countries.COUNTRIES))
     check("domains: scheme, www and path removed", v(q["competitors"], ["https://www.Rival.com/pricing", "other.co.uk"]) == ["rival.com", "other.co.uk"])
     check("domains: refused", all(refused(q["competitors"], [bad], "is not a domain")[0] for bad in ("rival", "a b.com", "-bad.com")))
     events = [{"date": "2026-03-09", "title": "Moved to the new domain", "note": ""}, {"date": "", "title": "", "note": ""},
@@ -175,7 +195,7 @@ def database_checks() -> None:
     check("an empty answer removes the row", ob.save_answer(A, "purpose", "")["answered"] is False
           and sql("SELECT count(*) FROM gsc_onboarding", fetch=True)[0][0] == 0)
     for name, args, words in [("an unknown question", (A, "shoe_size", "9"), "not part of onboarding"),
-                              ("a bad answer", (A, "markets", ["Canada"]), "not a country code"),
+                              ("a bad answer", (A, "markets", ["Atlantis"]), "not a country we know"),
                               ("the linked question", (A, "brand_terms", "acme"), "another tab")]:
         try:
             ob.save_answer(*args)
@@ -190,7 +210,7 @@ def database_checks() -> None:
     check("money pages: the top pages by clicks, as paths, pages with no clicks left out",
           [(s["value"], s["why"]) for s in sug["money_pages"]] == [("/a", "2,700 clicks in 90 days"), ("/b", "900 clicks in 90 days"), ("/", "450 clicks in 90 days")], str(sug["money_pages"]))
     check("markets: countries with 5% or more of clicks, most first",
-          [(s["value"], s["label"], s["why"]) for s in sug["markets"]] == [("can", "CAN", "79% of clicks"), ("usa", "USA", "15% of clicks"), ("gbr", "GBR", "6% of clicks")], str(sug["markets"]))
+          [(s["value"], s["label"], s["why"]) for s in sug["markets"]] == [("can", "Canada", "79% of clicks"), ("usa", "United States", "15% of clicks"), ("gbr", "United Kingdom", "6% of clicks")], str(sug["markets"]))
     events = sug["events"]
     check("events: the week clicks fell 40%, with the question",
           len(events) == 1 and events[0]["value"]["date"] == step.isoformat() and events[0]["label"].startswith("Clicks fell 40% in the week of")
