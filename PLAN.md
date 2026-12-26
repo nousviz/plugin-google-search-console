@@ -1934,3 +1934,49 @@ chip; typing "zzzz" offers nothing and Enter adds nothing; a suggested
 country adds by click; Save succeeds; the chips survive a reload; the 31st
 country cannot be added.
 
+---
+
+## v0.19.0 — Sections: which section turns impressions into clicks
+
+**Ticket.** The Sections tab shows clicks or impressions per section, never
+both together. An owner cannot see that one kind of page is shown often and
+rarely clicked while another is clicked four times as readily, which is the
+first thing a hand-written search report says ("hubs 1.44%, listings 0.33%").
+Nor can they tell whether a section's click-through moved because it ranks
+differently or for some other reason. Every figure needed is already
+returned by `/sections` (`now` and `before` hold clicks, impressions, CTR and
+position); nothing new is read or stored.
+
+**Plan.**
+
+1. `google_search_console_sections.py`, pure functions:
+   `click_rate_reading(now, before)` gives one sentence on a section's
+   click-through against the period before, and says whether position moved
+   with it (less than one place counts as the same position). No sentence
+   under 500 impressions in either period; "no clear change" when the
+   difference is within what chance gives (two-proportion test, 95%).
+   `converting(sections)` names the section with the highest and the lowest
+   click-through among those with 500 impressions or more.
+2. `summarise` carries `click_rate`; `build_sections` carries `converting`;
+   a page in a list carries its click-through for both periods.
+3. Widget: Click-through and Position columns in "Section by section", each
+   with the figure before; the click-through sentence under "What happened";
+   the converting sentence under the table's heading; click-through in the
+   page lists.
+
+No migration, no new route, no change to what the sync does.
+
+**Not in this version.** Click-through on the same page and search at the
+same position (the stricter test), and tying a change to a title edit: both
+need the page-and-search table and a record of titles, and come next.
+
+**Test plan.** `tests/test_sections.py`, pure: each of the six readings
+(rose or fell; same position, with position, against position), "no clear
+change", nothing under the floor, nothing without a period before; the
+converting sentence with two or more sections and none with fewer. Database:
+`/sections` carries `click_rate` per section and `converting`. In a browser:
+the two columns show now and before; the sentence appears under "What
+happened"; the converting line names two sections; with one section it is
+absent; the page lists show click-through; the table scrolls sideways on a
+narrow window without breaking.
+

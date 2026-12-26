@@ -305,6 +305,15 @@ the website moved, and whether it was one page or many.
 - **Section by section** — clicks or impressions for 28 days or 3 months
   against the period before: the total, the change, a line per day, how many
   pages were shown, and how many rose, fell, are new or are gone.
+- **Click-through and position** for each section, beside the period
+  before, and one line naming the section that turns the largest share of
+  its impressions into clicks and the one that turns the smallest.
+- **Did click-through move**, and did ranking explain it: "rose at about
+  the same position, so ranking does not explain it", "as position
+  improved", or "fell although position improved: the added impressions are
+  clicked less". Position within one place counts as the same. A section
+  needs 500 impressions in each period, and a difference chance could give
+  is called no clear change.
 - **What happened**, in one sentence per section: **one page** (a single
   page is half the gain or more), **a few pages** (the top five are), or
   **across the section**, with the typical page's change, for example

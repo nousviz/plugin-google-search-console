@@ -98,6 +98,45 @@ def pure_checks() -> None:
     check("nothing in either period", sec.summarise([page("/x", (0, 0), (0, 0))], "clicks")["reading"]["kind"] == "none")
     check("no pages at all", sec.summarise([], "clicks")["reading"]["kind"] == "none")
 
+    print("\nclick-through, and whether position explains it")
+    m = lambda c, i, pos: sec._metrics(c, i, pos * i)  # noqa: E731
+    said = lambda now, before: sec.click_rate_reading(now, before)  # noqa: E731
+    for name, now, before, kind, text in [
+        ("rose at the same position", m(90, 10000, 7.6), m(30, 10000, 7.9), "rate_up_same",
+         "Click-through rose from 0.30% to 0.90% at about the same position (7.9 to 7.6), so ranking does not explain it."),
+        ("fell at the same position", m(30, 10000, 7.9), m(90, 10000, 7.6), "rate_down_same",
+         "Click-through fell from 0.90% to 0.30% at about the same position (7.6 to 7.9), so ranking does not explain it."),
+        ("rose as position improved", m(90, 10000, 5.0), m(30, 10000, 9.0), "rate_up_position",
+         "Click-through rose from 0.30% to 0.90% as position improved (9.0 to 5.0)."),
+        ("fell as position slipped", m(30, 10000, 9.0), m(90, 10000, 5.0), "rate_down_position",
+         "Click-through fell from 0.90% to 0.30% as position slipped (5.0 to 9.0)."),
+        ("fell although position improved", m(60, 30000, 5.0), m(50, 10000, 9.0), "rate_down_despite",
+         "Click-through fell from 0.50% to 0.20% although position improved (9.0 to 5.0): the added impressions are clicked less."),
+        ("rose although position slipped", m(90, 10000, 9.0), m(30, 10000, 5.0), "rate_up_despite",
+         "Click-through rose from 0.30% to 0.90% although position slipped (5.0 to 9.0)."),
+        ("a difference chance could give", m(33, 10000, 7.0), m(30, 10000, 7.0), "rate_unclear",
+         "Click-through 0.30% to 0.33%: no clear change."),
+    ]:
+        got = said(now, before)
+        check(f"click-through: {name}", got == {"kind": kind, "text": text}, str(got))
+    check("click-through: nothing said under 500 impressions in either period",
+          said(m(9, 499, 5.0), m(1, 10000, 5.0)) is None and said(m(9, 10000, 5.0), m(1, 499, 5.0)) is None)
+    check("click-through: nothing said without a period before", said(m(9, 10000, 5.0), None) is None)
+    check("click-through: no clicks in either period is no clear change, not an error",
+          said(m(0, 10000, 5.0), m(0, 10000, 5.0))["kind"] == "rate_unclear")
+    check("click-through: a section's summary carries it, and has none when the period before is thin",
+          sec.summarise([page("/a", (30, 10000), (90, 10000))], "clicks")["click_rate"]["kind"] == "rate_up_same"
+          and sec.summarise([page("/a", (30, 10000), (90, 10000))], "clicks", compare=False)["click_rate"] is None)
+    row = lambda i, label, c, n, pos=6.0, enabled=True: {"id": i, "label": label, "enabled": enabled, "now": m(c, n, pos)}  # noqa: E731
+    rows = [row(1, "Hubs", 54, 3741, 9.0), row(2, "Listings", 42, 12737, 7.5), row(3, "Blog", 18, 1659), row(4, "Events", 9, 405),
+            row(5, "Old", 900, 1000, enabled=False)]
+    check("converting: the highest and lowest click-through, thin and switched-off sections left out",
+          sec.converting(rows) == {"best": 1, "worst": 2, "text": "Hubs turns the largest share of impressions into clicks (1.44%, position 9.0); Listings the smallest (0.33%, position 7.5)."}, str(sec.converting(rows)))
+    check("converting: nothing with one section, or when they are level",
+          sec.converting(rows[:1]) is None and sec.converting([row(1, "A", 10, 1000), row(2, "B", 10, 1000)]) is None)
+    entry = sec.page_entry(page("/a", (30, 10000), (90, 5000)), "clicks")
+    check("a page in a list carries click-through for both periods", (entry["previous_ctr"], entry["ctr"]) == (0.003, 0.018), str(entry))
+
     print("\nthe counts behind it")
     mixed = [page("/a", (10, 1000), (20, 1500)), page("/b", (10, 1000), (5, 800)), page("/c", (0, 0), (4, 300)),
              page("/d", (2, 200), (0, 0)), page("/e", (3, 100), (3, 100))]
@@ -211,6 +250,9 @@ def database_checks() -> None:
     check("and it reads as one page", p["reading"]["kind"] == "one_page" and "/programs/x is 97% of the gain" in p["reading"]["text"], p["reading"]["text"])
     check("Blog is steady apart from the heading link", by["Blog"]["reading"]["kind"] in ("steady", "one_page"), by["Blog"]["reading"]["text"])
     check("the website's movers name each page's section", out["movers"]["gains"][0]["section_id"] == programs)
+    check("every section carries a click-through reading or none, and the website has a converting line or none",
+          all("click_rate" in s for s in out["sections"]) and "converting" in out
+          and (out["converting"] is None or {out["converting"]["best"], out["converting"]["worst"]} <= {s["id"] for s in out["sections"]}), str(out.get("converting")))
     check("by clicks the figures follow", sec.build_sections(A, metric="clicks")["sections"][1]["change"] == (24 - 3) * 28)
     check("an unknown range or metric falls back", (sec.build_sections(A, days=7, metric="x")["days"], sec.build_sections(A, days=7, metric="x")["metric"]) == (28, "clicks"))
 
