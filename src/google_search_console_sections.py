@@ -31,6 +31,7 @@ Tables: storage/migrations/009_v0180_sections.sql. Reference: PLAN.md "v0.18.0".
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 import statistics
 import sys
@@ -75,6 +76,12 @@ TYPICAL_PAGES = 5
 # "Across the section" also names the top five's share when it is this large:
 # a wide rise can still have a few pages doing a good part of it.
 WORTH_NAMING = 0.25
+
+# Click-through is read only with this many impressions in each period, and
+# position within this many places counts as the same position.
+RATE_FLOOR = 500
+SAME_PLACE = 1.0
+RATE_Z = 1.96        # 95%: a smaller difference is what chance gives
 
 PAGES_SHOWN = 25     # gains and losses listed inside one section
 SITE_MOVERS = 10     # gains and losses listed for the whole website
@@ -322,6 +329,7 @@ def page_entry(page: dict[str, Any], metric: str) -> dict[str, Any]:
         "change_pct": _pct(now[metric], before[metric]),
         "clicks": now["clicks"], "impressions": now["impressions"],
         "position": now["position"], "previous_position": before["position"],
+        "ctr": now["ctr"], "previous_ctr": before["ctr"],
         "status": "new" if not before["impressions"] else "gone" if not now["impressions"] else "both",
         "reason": reason_for(now, before),
     }
@@ -349,7 +357,7 @@ def summarise(pages: list[dict[str, Any]], metric: str, compare: bool = True) ->
                    sum(float(p["pw"] or 0) for p in pages))
     out: dict[str, Any] = {"now": now, "pages": sum(1 for p in pages if num(p["i"]) > 0)}
     if not compare:
-        return {**out, "before": None, "change": None, "change_pct": None, "reading": None}
+        return {**out, "before": None, "change": None, "change_pct": None, "reading": None, "click_rate": None}
 
     before = _metrics(sum(num(p["c0"]) for p in pages), sum(num(p["i0"]) for p in pages),
                       sum(float(p["pw0"] or 0) for p in pages))
@@ -380,7 +388,61 @@ def summarise(pages: list[dict[str, Any]], metric: str, compare: bool = True) ->
         "typical_pct": typical,
     })
     out["reading"] = reading(out, metric)
+    out["click_rate"] = click_rate_reading(now, before)
     return out
+
+
+def click_rate_reading(now: dict[str, Any], before: dict[str, Any] | None) -> dict[str, str] | None:
+    """One sentence on click-through against the period before, and whether
+    position moved with it. None when either period is too thin to read.
+
+    The test treats impressions as independent, which they are not quite (one
+    search shown daily is many impressions), so it calls a change clear a
+    little too readily. It is there to keep noise out, not to prove anything.
+    """
+    if not before or min(now["impressions"], before["impressions"]) < RATE_FLOOR:
+        return None
+    if now["position"] is None or before["position"] is None:
+        return None
+    r1, r0 = now["clicks"] / now["impressions"], before["clicks"] / before["impressions"]
+    pooled = (now["clicks"] + before["clicks"]) / (now["impressions"] + before["impressions"])
+    error = math.sqrt(pooled * (1 - pooled) * (1 / now["impressions"] + 1 / before["impressions"]))
+    rates = f"{r0:.2%} to {r1:.2%}"
+    if not error or abs(r1 - r0) / error < RATE_Z:
+        return {"kind": "rate_unclear", "text": f"Click-through {rates}: no clear change."}
+    up = r1 > r0
+    gained = before["position"] - now["position"]      # places nearer the top
+    places = f"{before['position']:.1f} to {now['position']:.1f}"
+    verb = "rose" if up else "fell"
+    if abs(gained) < SAME_PLACE:
+        return {"kind": f"rate_{'up' if up else 'down'}_same",
+                "text": f"Click-through {verb} from {rates} at about the same position ({places}), so ranking does not explain it."}
+    better = gained > 0
+    if up == better:
+        return {"kind": f"rate_{'up' if up else 'down'}_position",
+                "text": f"Click-through {verb} from {rates} as position {'improved' if better else 'slipped'} ({places})."}
+    if up:
+        return {"kind": "rate_up_despite",
+                "text": f"Click-through rose from {rates} although position slipped ({places})."}
+    return {"kind": "rate_down_despite",
+            "text": f"Click-through fell from {rates} although position improved ({places}): "
+                    "the added impressions are clicked less."}
+
+
+def converting(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The sections that turn the largest and the smallest share of their
+    impressions into clicks, among those shown often enough to say."""
+    known = [s for s in sections if s.get("enabled", True) and s["now"]["impressions"] >= RATE_FLOOR]
+    if len(known) < 2:
+        return None
+    ranked = sorted(known, key=lambda s: (-s["now"]["ctr"], s["label"]))
+    best, worst = ranked[0], ranked[-1]
+    if best["now"]["ctr"] == worst["now"]["ctr"]:
+        return None
+    say = lambda s: f"{s['now']['ctr']:.2%}, position {s['now']['position']:.1f}"  # noqa: E731
+    return {"best": best["id"], "worst": worst["id"],
+            "text": f"{best['label']} turns the largest share of impressions into clicks ({say(best)}); "
+                    f"{worst['label']} the smallest ({say(worst)})."}
 
 
 def reading(s: dict[str, Any], metric: str) -> dict[str, str]:
@@ -579,6 +641,7 @@ def build_sections(site_url: str, days: int = 28, metric: str = "clicks") -> dic
             "enough": enough, "previous_days_stored": previous_days,
             "total": summarise(pages, metric, enough),
             "sections": rows,
+            "converting": converting(rows),
             "movers": site_wide,
             "unmatched": [{"page": p["page"], "clicks": int(p["c"] or 0), "impressions": int(p["i"] or 0)} for p in unmatched],
             "suggested": suggestions(cur, site_url, a, b),

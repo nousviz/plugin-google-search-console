@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.19.0] — Sections: which section turns impressions into clicks
+
+### Added
+
+- **Click-through and position for every section**, beside the figure for
+  the period before, whichever of clicks or impressions is being shown.
+- **Which section converts.** One line names the section that turns the
+  largest share of impressions into clicks, and the one that turns the
+  smallest.
+- **Did click-through move, and did ranking explain it.** Each section says
+  whether its click-through rose or fell, and whether position moved with
+  it: "at about the same position, so ranking does not explain it", "as
+  position improved", or "although position improved". A difference chance
+  could produce is called no clear change, and sections under 500
+  impressions say nothing.
+- **Click-through in the page lists**, before and now.
+
 ## [0.18.1] — Onboarding: pick countries from a list
 
 ### Changed

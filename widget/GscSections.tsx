@@ -49,6 +49,7 @@ interface Summary {
   loss?: number;
   typical_pct?: number | null;
   reading: { kind: string; text: string } | null;
+  click_rate?: { kind: string; text: string } | null;
 }
 
 interface Section extends Summary {
@@ -73,6 +74,8 @@ interface PageRow {
   impressions: number;
   position: number | null;
   previous_position: number | null;
+  ctr?: number | null;
+  previous_ctr?: number | null;
   status: "new" | "gone" | "both";
   reason: string;
 }
@@ -105,6 +108,7 @@ interface Payload {
   previous_days_stored?: number;
   total?: Summary;
   sections: Section[];
+  converting?: { best: number; worst: number; text: string } | null;
   movers?: Movers;
   unmatched?: Array<{ page: string; clicks: number; impressions: number }>;
   suggested: Suggestion[];
@@ -166,6 +170,7 @@ function day(iso: string | null | undefined): string {
 
 const path = (page: string): string => page.replace(/^https?:\/\/[^/]+/, "") || "/";
 const place = (v: number | null): string => (v === null ? "—" : v.toFixed(1));
+const rate = (v: number | null | undefined): string => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
 
 // A change smaller than this is drawn and worded as steady, as on the Overview.
 const STEADY = 0.05;
@@ -269,7 +274,7 @@ function PageTable({ rows, metric, names }: {
   const word = metric === "clicks" ? "Clicks" : "Impressions";
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-sm" style={{ minWidth: 760 }}>
+      <table className="w-full text-sm" style={{ minWidth: 880 }}>
         <thead>
           <tr className="border-b border-border">
             <th className={TH}>Page</th>
@@ -277,6 +282,7 @@ function PageTable({ rows, metric, names }: {
             <th className={`${TH} text-right`}>Before</th>
             <th className={`${TH} text-right`}>{word}</th>
             <th className={`${TH} text-right`}>Change</th>
+            <th className={`${TH} text-right`}>Click-through</th>
             <th className={`${TH} text-right`}>Position</th>
             <th className={TH}>Likely reason</th>
           </tr>
@@ -294,6 +300,12 @@ function PageTable({ rows, metric, names }: {
               <td className={NUM}>{fmt(r.now)}</td>
               <td className="px-3 py-2 text-right">
                 <Change change={r.change} pct={r.change_pct} status={r.status} />
+              </td>
+              <td className={NUM}>
+                {rate(r.ctr)}
+                {r.previous_ctr !== null && r.previous_ctr !== undefined && r.ctr !== null && r.ctr !== undefined && r.previous_ctr !== r.ctr && (
+                  <span className="text-xs text-muted-foreground"> from {rate(r.previous_ctr)}</span>
+                )}
               </td>
               <td className={NUM}>
                 {place(r.position)}
@@ -757,14 +769,17 @@ export default function GscSections(props: CustomWidgetProps) {
             {enough ? ` against the ${data.days} days before` : ""}. Each line is {word} per day, drawn to its own
             peak. Select a section to see its pages.
           </div>
+          {data.converting && <div className="text-sm text-foreground">{data.converting.text}</div>}
           <div className="overflow-x-auto">
-            <table className="w-full text-sm" style={{ minWidth: 900 }}>
+            <table className="w-full text-sm" style={{ minWidth: 1120 }}>
               <thead>
                 <tr className="border-b border-border">
                   <th className={TH}>Section</th>
                   <th className={TH}>{metric === "clicks" ? "Clicks" : "Impressions"} per day</th>
                   <th className={`${TH} text-right`}>{metric === "clicks" ? "Clicks" : "Impressions"}</th>
                   <th className={`${TH} text-right`}>Change</th>
+                  <th className={`${TH} text-right`}>Click-through</th>
+                  <th className={`${TH} text-right`}>Position</th>
                   <th className={`${TH} text-right`}>Pages</th>
                   <th className={TH}>What happened</th>
                 </tr>
@@ -797,6 +812,14 @@ export default function GscSections(props: CustomWidgetProps) {
                         <Change change={s.change} pct={s.change_pct} before={s.before?.[metric]} />
                       </td>
                       <td className={NUM}>
+                        {rate(s.now.ctr)}
+                        {s.before && s.before.ctr !== null && <div className="text-xs text-muted-foreground">from {rate(s.before.ctr)}</div>}
+                      </td>
+                      <td className={NUM}>
+                        {place(s.now.position)}
+                        {s.before && s.before.position !== null && <div className="text-xs text-muted-foreground">from {place(s.before.position)}</div>}
+                      </td>
+                      <td className={NUM}>
                         {fmt(s.pages)}
                         {pagesMoved !== null && pagesMoved !== 0 && (
                           <div className="text-xs text-muted-foreground">
@@ -807,6 +830,7 @@ export default function GscSections(props: CustomWidgetProps) {
                       <td className="px-3 py-2">
                         <div className="text-foreground">{s.reading ? s.reading.text : "—"}</div>
                         <Counts s={s} />
+                        {s.click_rate && <div className="text-xs text-muted-foreground" style={{ marginTop: 4 }}>{s.click_rate.text}</div>}
                       </td>
                     </tr>
                   );

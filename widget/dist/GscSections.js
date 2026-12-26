@@ -28,6 +28,7 @@ function day(iso) {
 }
 var path = (page) => page.replace(/^https?:\/\/[^/]+/, "") || "/";
 var place = (v) => v === null ? "\u2014" : v.toFixed(1);
+var rate = (v) => v === null || v === void 0 ? "\u2014" : `${(v * 100).toFixed(2)}%`;
 var STEADY = 0.05;
 function toneOf(change, before) {
   if (change === null || !change) return "text-muted-foreground";
@@ -107,13 +108,14 @@ function PageLink({ page }) {
 function PageTable({ rows, metric, names }) {
   const fmt = window.NousViz.widgets.formatNumber;
   const word = metric === "clicks" ? "Clicks" : "Impressions";
-  return /* @__PURE__ */ jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs("table", { className: "w-full text-sm", style: { minWidth: 760 }, children: [
+  return /* @__PURE__ */ jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs("table", { className: "w-full text-sm", style: { minWidth: 880 }, children: [
     /* @__PURE__ */ jsx("thead", { children: /* @__PURE__ */ jsxs("tr", { className: "border-b border-border", children: [
       /* @__PURE__ */ jsx("th", { className: TH, children: "Page" }),
       names && /* @__PURE__ */ jsx("th", { className: TH, children: "Section" }),
       /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Before" }),
       /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: word }),
       /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Change" }),
+      /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Click-through" }),
       /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Position" }),
       /* @__PURE__ */ jsx("th", { className: TH, children: "Likely reason" })
     ] }) }),
@@ -123,6 +125,13 @@ function PageTable({ rows, metric, names }) {
       /* @__PURE__ */ jsx("td", { className: "px-3 py-2 text-right text-muted-foreground tabular-nums", children: fmt(r.before) }),
       /* @__PURE__ */ jsx("td", { className: NUM, children: fmt(r.now) }),
       /* @__PURE__ */ jsx("td", { className: "px-3 py-2 text-right", children: /* @__PURE__ */ jsx(Change, { change: r.change, pct: r.change_pct, status: r.status }) }),
+      /* @__PURE__ */ jsxs("td", { className: NUM, children: [
+        rate(r.ctr),
+        r.previous_ctr !== null && r.previous_ctr !== void 0 && r.ctr !== null && r.ctr !== void 0 && r.previous_ctr !== r.ctr && /* @__PURE__ */ jsxs("span", { className: "text-xs text-muted-foreground", children: [
+          " from ",
+          rate(r.previous_ctr)
+        ] })
+      ] }),
       /* @__PURE__ */ jsxs("td", { className: NUM, children: [
         place(r.position),
         r.previous_position !== null && r.position !== null && r.previous_position !== r.position && /* @__PURE__ */ jsxs("span", { className: "text-xs text-muted-foreground", children: [
@@ -626,7 +635,8 @@ function GscSections(props) {
         word,
         " per day, drawn to its own peak. Select a section to see its pages."
       ] }),
-      /* @__PURE__ */ jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs("table", { className: "w-full text-sm", style: { minWidth: 900 }, children: [
+      data.converting && /* @__PURE__ */ jsx("div", { className: "text-sm text-foreground", children: data.converting.text }),
+      /* @__PURE__ */ jsx("div", { className: "overflow-x-auto", children: /* @__PURE__ */ jsxs("table", { className: "w-full text-sm", style: { minWidth: 1120 }, children: [
         /* @__PURE__ */ jsx("thead", { children: /* @__PURE__ */ jsxs("tr", { className: "border-b border-border", children: [
           /* @__PURE__ */ jsx("th", { className: TH, children: "Section" }),
           /* @__PURE__ */ jsxs("th", { className: TH, children: [
@@ -635,6 +645,8 @@ function GscSections(props) {
           ] }),
           /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: metric === "clicks" ? "Clicks" : "Impressions" }),
           /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Change" }),
+          /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Click-through" }),
+          /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Position" }),
           /* @__PURE__ */ jsx("th", { className: `${TH} text-right`, children: "Pages" }),
           /* @__PURE__ */ jsx("th", { className: TH, children: "What happened" })
         ] }) }),
@@ -676,6 +688,20 @@ function GscSections(props) {
             ] }),
             /* @__PURE__ */ jsx("td", { className: "px-3 py-2 text-right", children: /* @__PURE__ */ jsx(Change, { change: s.change, pct: s.change_pct, before: s.before?.[metric] }) }),
             /* @__PURE__ */ jsxs("td", { className: NUM, children: [
+              rate(s.now.ctr),
+              s.before && s.before.ctr !== null && /* @__PURE__ */ jsxs("div", { className: "text-xs text-muted-foreground", children: [
+                "from ",
+                rate(s.before.ctr)
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxs("td", { className: NUM, children: [
+              place(s.now.position),
+              s.before && s.before.position !== null && /* @__PURE__ */ jsxs("div", { className: "text-xs text-muted-foreground", children: [
+                "from ",
+                place(s.before.position)
+              ] })
+            ] }),
+            /* @__PURE__ */ jsxs("td", { className: NUM, children: [
               fmt(s.pages),
               pagesMoved !== null && pagesMoved !== 0 && /* @__PURE__ */ jsxs("div", { className: "text-xs text-muted-foreground", children: [
                 pagesMoved > 0 ? "+" : "\u2212",
@@ -685,7 +711,8 @@ function GscSections(props) {
             ] }),
             /* @__PURE__ */ jsxs("td", { className: "px-3 py-2", children: [
               /* @__PURE__ */ jsx("div", { className: "text-foreground", children: s.reading ? s.reading.text : "\u2014" }),
-              /* @__PURE__ */ jsx(Counts, { s })
+              /* @__PURE__ */ jsx(Counts, { s }),
+              s.click_rate && /* @__PURE__ */ jsx("div", { className: "text-xs text-muted-foreground", style: { marginTop: 4 }, children: s.click_rate.text })
             ] })
           ] }, s.id);
         }) })
